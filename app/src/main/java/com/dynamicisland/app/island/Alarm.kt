@@ -248,6 +248,7 @@ fun AlarmExpanded(a: AlarmInfo, s: IslandSettings) {
         Spacer(Modifier.width(18.dp))
         Column(Modifier.weight(1f)) {
             Text(
+                if (wake) "Wake up" else "Alarm",
                 color = Dim, fontSize = 14.sp, maxLines = 1)
             Text(clockText(wakeTime(context, a.triggerAt), 44.sp), color = Color.White, fontSize = 44.sp,
                 style = Digits.copy(fontWeight = FontWeight.Normal.island), maxLines = 1)

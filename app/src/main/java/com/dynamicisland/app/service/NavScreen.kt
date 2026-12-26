@@ -119,9 +119,7 @@ object NavScreenParser {
     private val minutes = Regex("""^\d{1,3}\s?(min)\.?$""", RegexOption.IGNORE_CASE)
     private val hours = Regex("""^\d{1,3}\s?(h)\.?(\s?\d{1,2}\s?(min)\.?)?$""", RegexOption.IGNORE_CASE)
     private val letters = Regex("""\p{L}{3,}""")
-    private val noise = setOf(
-        
-    )
+    private val noise = emptySet<String>()
 
     fun parse(raw: List<ScreenItem>): Result {
         val items = raw.map { it.copy(text = it.text.replace(' ', ' ').trim()) }.filter { it.text.isNotEmpty() || it.image }

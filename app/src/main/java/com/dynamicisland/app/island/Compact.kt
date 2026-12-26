@@ -994,7 +994,7 @@ private fun ReplyField(action: MsgAction, accent: Color, onSend: (String) -> Uni
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (text.isEmpty()) {
-                            Text(color = Tints.Gray, fontSize = 15.sp, maxLines = 1)
+                            Text("Reply…", color = Tints.Gray, fontSize = 15.sp, maxLines = 1)
                         }
                         inner()
                     }

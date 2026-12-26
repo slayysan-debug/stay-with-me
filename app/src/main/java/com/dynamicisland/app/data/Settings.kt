@@ -61,7 +61,7 @@ enum class PlayerStyle(private val en: String) {
 enum class IslandMaterial(private val en: String) {
     PLAIN("Plain fill"),
     FROSTED("Frosted glass"),
-    GLASS("Liquid Glass", "Liquid Glass"),
+    GLASS("Liquid Glass"),
     ;
 
     val title: String get() = tr(en)
