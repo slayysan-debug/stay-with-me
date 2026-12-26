@@ -736,7 +736,15 @@ private fun BubbleSlot(visible: Boolean, act: Act?, inactiveCount: Int, s: Islan
                 onBounds(if (visible) it.boundsInWindow() else Rect.Zero)
             }) {
                 IslandTextTheme(s) {
-                    BubbleContent(act, s, diameter)
+                    AnimatedContent(
+                        targetState = act,
+                        contentKey = { it.id },
+                        transitionSpec = {
+                            (scaleIn(tween(280), initialScale = 0.3f) + fadeIn(tween(280))) togetherWith
+                                (scaleOut(tween(220), targetScale = 0.3f) + fadeOut(tween(220)))
+                        },
+                        label = "bubbleSwap",
+                    ) { shown -> BubbleContent(shown, s, diameter) }
                     if (inactiveCount > 1) {
                         Text(
                             text = "${inactiveCount - 1}",
@@ -1063,7 +1071,7 @@ internal fun IslandBody(
             }
             .pointerInput(rotation) {
                 val threshold = 28.dp.toPx()
-                val expandThreshold = 16.dp.toPx()
+                val expandThreshold = 6.dp.toPx()
                 val side = 56.dp.toPx()
                 var dx = 0f
                 var dy = 0f
@@ -1071,6 +1079,7 @@ internal fun IslandBody(
                 var dragExpanded = false
                 var armed = false
                 val dragLimit = 64.dp.toPx()
+                val freeLimit = 170.dp.toPx()
                 val velocity = VelocityTracker()
                 fun settle(vx: Float, vy: Float) {
                     settleJob[0]?.cancel()
@@ -1087,8 +1096,9 @@ internal fun IslandBody(
                 }
                 // Inverse of rubberBand * 0.56: lets a new drag catch a capsule that is still springing back.
                 fun unrubber(v: Float): Float {
-                    val d = abs(v).coerceAtMost(dragLimit * 0.9f)
-                    return kotlin.math.sign(v) * (d / (1f - d / dragLimit)) / 0.56f
+                    val limit = if (isExpanded) dragLimit else freeLimit
+                    val d = abs(v).coerceAtMost(limit * 0.9f)
+                    return kotlin.math.sign(v) * (d / (1f - d / limit)) / (if (isExpanded) 0.56f else 0.9f)
                 }
                 detectDragGestures(
                     onDragStart = {
@@ -1146,7 +1156,18 @@ internal fun IslandBody(
                             }
                         }
                     },
-                    onDragCancel = { settle(0f, 0f) },
+                    onDragCancel = {
+                        settle(0f, 0f)
+                        // Apps can take over a swipe from the top edge and cancel it: still honour a downward pull.
+                        val act = current
+                        if (!isExpanded && !dragExpanded && !horizontalLocked && settings.swipeExpand &&
+                            !act.transient && (act !is Act.Idle || settings.idleExpand) &&
+                            dy > 0f && dy > abs(dx) * 1.2f) {
+                            dragExpanded = true
+                            haptic()
+                            Controls.expand(act.expansionTarget)
+                        }
+                    },
                     onDrag = { change, amount ->
                         change.consume()
                         dx += amount.x
@@ -1172,9 +1193,9 @@ internal fun IslandBody(
                             dragOffsetX = rubberBand(dx * 0.56f, dragLimit)
                             dragOffsetY = rubberBand(dy * if (horizontalLocked) 0.12f else 0.56f,
                                 dragLimit * if (horizontalLocked) 0.35f else 1f)
-                        } else if (horizontalLocked) {
-                            dragOffsetX = rubberBand(dx * 0.56f, dragLimit)
-                            dragOffsetY = rubberBand(dy * 0.10f, dragLimit * 0.30f)
+                        } else if (!dragExpanded) {
+                            dragOffsetX = rubberBand(dx * 0.9f, freeLimit)
+                            dragOffsetY = rubberBand(dy * 0.9f, freeLimit)
                         } else {
                             dragOffsetX = 0f
                             dragOffsetY = 0f
@@ -1193,6 +1214,8 @@ internal fun IslandBody(
             transitionSpec = {
                 val resizing = initialState.expanded != targetState.expanded
                 val change = when {
+                    !initialState.expanded && !targetState.expanded && activitySwipeDirection != 0 &&
+                        initialState.activityId != targetState.activityId -> compactSwipeChange(s, activitySwipeDirection)
                     s.expandStyle == ExpandStyle.INSTANT -> EnterTransition.None togetherWith ExitTransition.None
                     s.expandStyle == ExpandStyle.CIRCLE_EXPAND && resizing -> {
                         val origin = TransformOrigin(0.5f, 0.5f)
@@ -1561,10 +1584,10 @@ private fun softContentChange(s: IslandSettings, resizing: Boolean, opening: Boo
 private fun compactSwipeChange(s: IslandSettings, direction: Int): ContentTransform {
     if (s.reduceEffects) return fadeIn(tween(120)) togetherWith fadeOut(tween(120))
     val sign = if (direction < 0) -1 else 1
-    val slide = spring<IntOffset>(dampingRatio = 0.82f, stiffness = 420f)
-    return (slideInHorizontally(slide) { -sign * it / 2 } + fadeIn(tween(200, easing = LinearOutSlowInEasing)) +
-        scaleIn(spring(dampingRatio = 0.82f, stiffness = 420f), initialScale = 0.9f)) togetherWith
-        (slideOutHorizontally(slide) { sign * it / 2 } + fadeOut(tween(140)) + scaleOut(tween(200), targetScale = 0.9f))
+    val slide = spring<IntOffset>(dampingRatio = 0.8f, stiffness = 260f)
+    return (slideInHorizontally(slide) { -sign * it } + fadeIn(tween(320, easing = LinearOutSlowInEasing)) +
+        scaleIn(tween(320), initialScale = 0.6f)) togetherWith
+        (slideOutHorizontally(slide) { sign * it } + fadeOut(tween(260)) + scaleOut(tween(300), targetScale = 0.6f))
 }
 
 private fun switchExpandedActivity(s: IslandSettings): ContentTransform {

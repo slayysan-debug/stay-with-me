@@ -917,6 +917,14 @@ class TouchRoot(
 ) : View(context) {
     private val origin = IntArray(2)
 
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        // Ask Android not to claim gestures that start on the capsule.
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, width, height))
+        }
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
             onOutside()

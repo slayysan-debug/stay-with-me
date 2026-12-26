@@ -42,7 +42,7 @@ internal fun isPlaybackLoading(state: Int?): Boolean =
 
 data class PlayerAction(val action: String, val on: Boolean, val notificationIntent: PendingIntent? = null)
 
-data class LyricWord(val timeMs: Long, val text: String)
+data class LyricWord(val timeMs: Long, val text: String, val durationMs: Long = 0, val space: Boolean = true)
 
 data class LyricLine(val timeMs: Long, val text: String, val words: List<LyricWord> = emptyList())
 

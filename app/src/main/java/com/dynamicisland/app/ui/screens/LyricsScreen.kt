@@ -48,9 +48,6 @@ fun LyricsScreen(onBack: () -> Unit) {
                 GroupToggle(Pos.Middle, Icons.Rounded.LibraryMusic, tr("Karaoke highlight"),
                     tr("Fill the line in time with the song"), s.lyricsKaraoke, color = Tile.Pink,
                 ) { value -> SettingsRepo.update { copy(lyricsKaraoke = value) } }
-                GroupToggle(Pos.Middle, Icons.Rounded.LibraryMusic, tr("Show next line"),
-                    tr("Preview the coming line under the current one"), s.lyricsNextLine, color = Tile.Pink,
-                ) { value -> SettingsRepo.update { copy(lyricsNextLine = value) } }
                 GroupSlider(Pos.Middle, Icons.Rounded.LibraryMusic, tr("Live lyrics size"),
                     s.lyricsSizePercent.toFloat(), 70f..150f, "${s.lyricsSizePercent}%", color = Tile.Pink,
                     onChange = { v -> SettingsRepo.update { copy(lyricsSizePercent = (v / 5f).toInt() * 5) } },

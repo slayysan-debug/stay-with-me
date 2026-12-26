@@ -1,6 +1,7 @@
 package com.dynamicisland.app.lyrics
 
 import com.dynamicisland.app.core.LyricLine
+import com.dynamicisland.app.core.LyricWord
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -56,15 +57,20 @@ object LyricsRepo {
 
             var failed = false
             var plain: String? = null
-            val found = attempt({ failed = true }) {
+            val lineSynced = attempt({ failed = true }) {
                 lrclib(t, mainArtist, album, durationMs,
                     onPlain = { plain = plain ?: it }, onError = { failed = true },
                     checkActive = { lookupContext.ensureActive() })
             }
-                ?: attempt({ failed = true }) {
+            // Prefer real word timings: ask NetEase too when LRCLIB only has line timings.
+            val other = if (lineSynced?.lines?.any { it.words.isNotEmpty() } == true) null
+                else attempt({ failed = true }) {
                     lookupContext.ensureActive()
                     netease(t, mainArtist, durationMs)
                 }
+            val found = other?.takeIf { o -> o.lines.any { it.words.isNotEmpty() } }
+                ?: lineSynced
+                ?: other
                 ?: plain?.let { FoundLyrics(LyricTiming.plain(it), synced = false) }
             currentCoroutineContext().ensureActive()
             if (found?.synced == true || !failed) cache.put(key, found)
@@ -165,6 +171,8 @@ object LyricsRepo {
         val body = get("https://music.163.com/api/search/get?s=$q&type=1&limit=10", netease = true) ?: return null
         val songs = JSONObject(body).optJSONObject("result")?.optJSONArray("songs") ?: return null
         val wanted = norm(title)
+        var lineOnly: FoundLyrics? = null
+        var tried = 0
         for (i in 0 until songs.length()) {
             val song = songs.optJSONObject(i) ?: continue
             val name = norm(song.optString("name"))
@@ -175,14 +183,45 @@ object LyricsRepo {
                 })) continue
             val dur = song.optLong("duration", 0)
             if (durationMs > 0 && dur > 0 && abs(dur - durationMs) > MAX_DIFF_S * 1000) continue
-            val lyric = get("https://music.163.com/api/song/lyric?id=${song.optLong("id")}&lv=1&kv=1&tv=-1", netease = true)
+            val id = song.optLong("id")
+            val lyric = get("https://music.163.com/api/song/lyric?id=$id&lv=1&kv=1&tv=-1&yv=1", netease = true)
                 ?: continue
-            val lrc = JSONObject(lyric).optJSONObject("lrc")?.optString("lyric").orEmpty()
-            val lines = parse(lrc).filterNot { isCredit(it.text) }
-            if (lines.size >= 4) return FoundLyrics(lines, true)
+            val json = JSONObject(lyric)
+            var words = parseYrc(json.optJSONObject("yrc")?.optString("lyric").orEmpty())
+            if (words.isEmpty()) {
+                words = runCatching {
+                    get("https://music.163.com/api/song/lyric/v1?id=$id&lv=-1&kv=-1&tv=-1&yv=-1", netease = true)
+                        ?.let { parseYrc(JSONObject(it).optJSONObject("yrc")?.optString("lyric").orEmpty()) }
+                }.getOrNull().orEmpty()
+            }
+            if (words.size >= 4) return FoundLyrics(words, true)
+            val lines = parse(json.optJSONObject("lrc")?.optString("lyric").orEmpty()).filterNot { isCredit(it.text) }
+            if (lines.size >= 4 && lineOnly == null) lineOnly = FoundLyrics(lines, true)
+            if (++tried >= 3) break
         }
-        return null
+        return lineOnly
     }
+
+    private val yrcLine = Regex("""^\[(\d+),(\d+)](.*)$""")
+    private val yrcWord = Regex("""\((\d+),(\d+),-?\d+\)""")
+
+    /** NetEase word-by-word format: [lineStart,lineDuration](wordStart,wordDuration,0)word... */
+    private fun parseYrc(yrc: String): List<LyricLine> = yrc.lineSequence().mapNotNull { raw ->
+        val line = yrcLine.find(raw.trim()) ?: return@mapNotNull null
+        val body = line.groupValues[3]
+        val tags = yrcWord.findAll(body).toList()
+        val words = tags.mapIndexedNotNull { i, tag ->
+            val end = tags.getOrNull(i + 1)?.range?.first ?: body.length
+            val chunk = body.substring(tag.range.last + 1, end)
+            if (chunk.isBlank()) null else LyricWord(
+                tag.groupValues[1].toLong(), chunk.trim(), tag.groupValues[2].toLong(),
+                space = chunk.last().isWhitespace(),
+            )
+        }
+        val text = words.joinToString("") { it.text + if (it.space) " " else "" }.trim()
+        if (text.isEmpty() || isCredit(text) || '\uFF1A' in text) null
+        else LyricLine(line.groupValues[1].toLong(), text, words)
+    }.sortedBy { it.timeMs }.toList()
 
     private val credit = Regex("""^(作词|作曲|编曲|制作人|lyrics|composer|producer|arranger)\s*[:：]""", RegexOption.IGNORE_CASE)
     private fun isCredit(text: String): Boolean = credit.containsMatchIn(text)

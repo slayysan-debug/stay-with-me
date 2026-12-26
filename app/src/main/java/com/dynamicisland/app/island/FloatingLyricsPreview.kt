@@ -30,6 +30,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -88,8 +89,6 @@ internal fun FloatingLyricsPreview(
             Modifier
                 .widthIn(max = if (isLandscape) 560.dp else 420.dp)
                 .onGloballyPositioned { onBounds(it.boundsInWindow()) }
-                .clip(RoundedCornerShape(24.dp))
-                .background(Color.Black.copy(alpha = 0.62f))
                 .pointerInput(Unit) {
                     val slop = viewConfiguration.touchSlop
                     awaitEachGesture {
@@ -132,29 +131,16 @@ internal fun FloatingLyricsPreview(
                     val line = matched.lines.getOrNull(index)
                     val start = line?.timeMs ?: 0L
                     val end = matched.lines.getOrNull(index + 1)?.timeMs ?: (start + 4_000L)
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        SweepLine(
-                            text = line?.text?.trim().orEmpty().ifBlank { "• • •" },
-                            words = line?.words.orEmpty(),
-                            startMs = start,
-                            endMs = end,
-                            position = position,
-                            accent = accent,
-                            fontSize = fontSize,
-                            karaoke = s.lyricsKaraoke,
-                        )
-                        val next = matched.lines.getOrNull(index + 1)?.text?.trim().orEmpty()
-                        if (s.lyricsNextLine && next.isNotEmpty()) {
-                            Text(
-                                next,
-                                color = Color.White.copy(alpha = 0.45f),
-                                fontSize = (fontSize * 0.7f).sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                        }
-                    }
+                    WordLyricLine(
+                        text = line?.text?.trim().orEmpty().ifBlank { "• • •" },
+                        words = line?.words.orEmpty(),
+                        startMs = start,
+                        endMs = end,
+                        position = position,
+                        accent = accent,
+                        fontSize = fontSize,
+                        karaoke = s.lyricsKaraoke,
+                    )
                 }
             }
         }
@@ -166,73 +152,6 @@ private const val LEAD_MS = 120L
 @Composable
 private fun LyricPlain(text: String, size: Float) {
     Text(text, color = Color.White, fontSize = size.sp, fontWeight = FontWeight.SemiBold.island,
-        textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-}
-
-/** Dim text with a bright copy on top, revealed by a clip that moves in the draw phase only. */
-@Composable
-private fun SweepLine(
-    text: String,
-    words: List<LyricWord>,
-    startMs: Long,
-    endMs: Long,
-    position: () -> Long,
-    accent: Color,
-    fontSize: Float,
-    karaoke: Boolean,
-) {
-    var layout by remember(text, fontSize) { mutableStateOf<TextLayoutResult?>(null) }
-    val style = TextStyle(fontSize = fontSize.sp, fontWeight = FontWeight.Bold.island, textAlign = TextAlign.Center)
-    val bright = lerp(Color.White, accent, 0.22f)
-    Box {
-        Text(text, style = style, color = if (karaoke) Color.White.copy(alpha = 0.34f) else bright,
-            onTextLayout = { layout = it })
-        if (karaoke) Text(
-            text,
-            style = style,
-            color = bright,
-            modifier = Modifier.drawWithContent {
-                val result = layout ?: return@drawWithContent
-                val chars = sungChars(text, words, startMs, endMs, position())
-                val whole = chars.toInt().coerceIn(0, text.length)
-                for (line in 0 until result.lineCount) {
-                    val from = result.getLineStart(line)
-                    val to = result.getLineEnd(line)
-                    if (whole < from) break
-                    val rtl = result.getParagraphDirection(from) == ResolvedTextDirection.Rtl
-                    val edge = if (whole >= to) {
-                        if (rtl) result.getLineLeft(line) else result.getLineRight(line)
-                    } else {
-                        val at = result.getHorizontalPosition(whole, true)
-                        val after = result.getHorizontalPosition((whole + 1).coerceAtMost(to), true)
-                        at + (after - at) * (chars - whole)
-                    }
-                    val left = if (rtl) edge else result.getLineLeft(line)
-                    val right = if (rtl) result.getLineRight(line) else edge
-                    if (right > left) clipRect(left = left, top = result.getLineTop(line),
-                        right = right, bottom = result.getLineBottom(line)) { this@drawWithContent.drawContent() }
-                }
-            },
-        )
-    }
-}
-
-/** How many characters have been sung, with a fractional part for a smooth edge. */
-private fun sungChars(text: String, words: List<LyricWord>, startMs: Long, endMs: Long, now: Long): Float {
-    if (words.isEmpty()) {
-        val natural = (text.length * 155L).coerceIn(1_200L, 6_000L)
-        val span = (endMs - startMs).coerceIn(360L, natural)
-        return text.length * ((now - startMs).toFloat() / span).coerceIn(0f, 1f)
-    }
-    var offset = 0
-    for (i in words.indices) {
-        val word = words[i].text.trim()
-        val at = text.indexOf(word, offset).takeIf { it >= 0 } ?: offset
-        val from = words[i].timeMs
-        val to = words.getOrNull(i + 1)?.timeMs ?: endMs
-        if (now < from) return at.toFloat()
-        if (now < to) return at + word.length * ((now - from).toFloat() / (to - from).coerceAtLeast(1L))
-        offset = (at + word.length).coerceAtMost(text.length)
-    }
-    return text.length.toFloat()
+        textAlign = TextAlign.Center,
+        style = TextStyle(shadow = Shadow(Color.Black, blurRadius = 10f)), maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
