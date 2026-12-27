@@ -1,4 +1,6 @@
 package com.dynamicisland.app.island
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.runtime.key
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import kotlinx.coroutines.Job
@@ -1342,14 +1344,14 @@ private fun ExpandedActivityStack(
     Box(
         modifier = Modifier
             .width(width)
-            .height(deckHeightDp.coerceAtLeast(180.dp))
+            .height(animateDpAsState(deckHeightDp.coerceAtLeast(180.dp), spring(dampingRatio = 0.85f, stiffness = 380f), label = "deckHeight").value)
             .padding(top = 2.dp),
     ) {
         // Render back-to-front so index 0 (active front card) sits on top visually
         val drawOrder = order.toList().reversed()
         drawOrder.forEach { id ->
             val item = byId[id]
-            if (item != null) {
+            if (item != null) key(id) {
                 val depth = order.indexOf(id).coerceAtLeast(0)
                 val isFront = depth == 0
                 val isDragged = draggingId == id
@@ -1397,7 +1399,7 @@ private fun ExpandedActivityStack(
                     modifier = Modifier
                         .fillMaxWidth()
                         .zIndex(if (isDragged) 20f else (10f - depth))
-                        .onSizeChanged { if (isFront || !itemHeights.containsKey(id)) itemHeights[id] = it.height }
+                        .wrapContentHeight(Alignment.Top, unbounded = true)
                         .graphicsLayer {
                             alpha = animAlpha
                             translationX = if (isDragged) dragOffsetX else 0f
@@ -1499,8 +1501,23 @@ private fun ExpandedActivityStack(
                             }
                         },
                 ) {
-                    if (isFront) {
-                        ExpandedContent(item, s, lyrics, battery, width, sideCamera = true)
+                    AnimatedContent(
+                        targetState = isFront,
+                        transitionSpec = {
+                            if (s.reduceEffects) EnterTransition.None togetherWith ExitTransition.None
+                            else ((fadeIn(tween(260, delayMillis = 60)) +
+                                scaleIn(spring(dampingRatio = 0.78f, stiffness = 320f), initialScale = 0.75f,
+                                    transformOrigin = TransformOrigin(0.5f, 1f))) togetherWith
+                                (fadeOut(tween(220)) + scaleOut(tween(320), targetScale = 0.75f,
+                                    transformOrigin = TransformOrigin(0.5f, 0f))))
+                                .using(SizeTransform(clip = true) { _, _ -> spring(dampingRatio = 0.8f, stiffness = 320f) })
+                        },
+                        label = "deckCard",
+                    ) { front ->
+                    if (front) {
+                        Box(Modifier.onSizeChanged { itemHeights[id] = it.height }) {
+                            ExpandedContent(item, s, lyrics, battery, width, sideCamera = true)
+                        }
                     } else {
                         // Compact tab-peek label so background cards stay sleek & instantly recognizable
                         Box(
@@ -1529,6 +1546,7 @@ private fun ExpandedActivityStack(
                                 modifier = Modifier.padding(bottom = 8.dp),
                             )
                         }
+                    }
                     }
                 }
             }
