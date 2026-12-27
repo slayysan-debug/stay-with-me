@@ -62,15 +62,21 @@ object LyricsRepo {
                     onPlain = { plain = plain ?: it }, onError = { failed = true },
                     checkActive = { lookupContext.ensureActive() })
             }
-            // Prefer real word timings: ask NetEase too when LRCLIB only has line timings.
-            val other = if (lineSynced?.lines?.any { it.words.isNotEmpty() } == true) null
-                else attempt({ failed = true }) {
-                    lookupContext.ensureActive()
-                    netease(t, mainArtist, durationMs)
+            // Keep LRCLIB's line times; borrow only the word times from KuGou or NetEase.
+            var found = lineSynced
+            fun hasWords(l: FoundLyrics?) = l?.lines?.any { it.words.isNotEmpty() } == true
+            for (source in listOf<() -> FoundLyrics?>({ kugou(t, mainArtist, durationMs) }, { netease(t, mainArtist, durationMs) })) {
+                if (hasWords(found)) break
+                lookupContext.ensureActive()
+                val other = attempt({ failed = true }) { source() } ?: continue
+                val base = found
+                found = when {
+                    base == null -> other
+                    hasWords(other) -> FoundLyrics(graftWords(base.lines, other.lines), true)
+                    else -> base
                 }
-            val found = other?.takeIf { o -> o.lines.any { it.words.isNotEmpty() } }
-                ?: lineSynced
-                ?: other
+            }
+            found = found
                 ?: plain?.let { FoundLyrics(LyricTiming.plain(it), synced = false) }
             currentCoroutineContext().ensureActive()
             if (found?.synced == true || !failed) cache.put(key, found)
@@ -200,6 +206,62 @@ object LyricsRepo {
             if (++tried >= 3) break
         }
         return lineOnly
+    }
+
+    private fun graftWords(base: List<LyricLine>, timed: List<LyricLine>): List<LyricLine> {
+        val all = timed.flatMap { it.words }
+        return base.map { line ->
+            val key = LyricTiming.normalized(line.text)
+            if (key.isEmpty()) return@map line
+            var best: List<LyricWord>? = null
+            for (i in all.indices) {
+                val gap = abs(all[i].timeMs - line.timeMs)
+                if (gap > 8000 || (best != null && gap >= abs(best[0].timeMs - line.timeMs))) continue
+                var joined = ""
+                var j = i
+                while (j < all.size && joined.length < key.length) joined += LyricTiming.normalized(all[j++].text)
+                if (joined == key) best = all.subList(i, j)
+            }
+            val match = best ?: return@map line
+            val shift = line.timeMs - match[0].timeMs
+            line.copy(words = match.map { it.copy(timeMs = it.timeMs + shift) })
+        }
+    }
+
+    private val krcWord = Regex("""<(\d+),(\d+),-?\d+>""")
+
+    private fun kugou(title: String, artist: String, durationMs: Long): FoundLyrics? {
+        if (title.isBlank()) return null
+        val q = URLEncoder.encode("$artist - $title", "UTF-8").replace("+", "%20")
+        val search = get("https://lyrics.kugou.com/search?ver=1&man=yes&client=pc&keyword=$q&duration=$durationMs&hash=") ?: return null
+        val list = JSONObject(search).optJSONArray("candidates") ?: return null
+        val key = intArrayOf(64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105)
+        for (i in 0 until minOf(list.length(), 4)) {
+            val c = list.optJSONObject(i) ?: continue
+            if (durationMs > 0 && abs(c.optLong("duration") - durationMs) > 4000) continue
+            if (!norm(c.optString("song")).contains(norm(title)) || !norm(c.optString("singer")).contains(norm(artist))) continue
+            val body = get("https://lyrics.kugou.com/download?ver=1&client=pc&id=${c.optString("id")}" +
+                "&accesskey=${c.optString("accesskey")}&fmt=krc&charset=utf8") ?: continue
+            val bytes = android.util.Base64.decode(JSONObject(body).optString("content"), android.util.Base64.DEFAULT)
+            if (bytes.size < 5 || bytes[0] != 'k'.code.toByte()) continue
+            val packed = ByteArray(bytes.size - 4) { (bytes[it + 4].toInt() xor key[it % 16]).toByte() }
+            val krc = java.util.zip.InflaterInputStream(packed.inputStream()).use { it.readUtf8Bounded(2_000_000) }
+            val lines = krc.lineSequence().mapNotNull { raw ->
+                val line = yrcLine.find(raw.trim()) ?: return@mapNotNull null
+                val start = line.groupValues[1].toLong()
+                val rest = line.groupValues[3]
+                val tags = krcWord.findAll(rest).toList()
+                val words = tags.mapIndexedNotNull { n, tag ->
+                    val chunk = rest.substring(tag.range.last + 1, tags.getOrNull(n + 1)?.range?.first ?: rest.length)
+                    if (chunk.isBlank()) null else LyricWord(start + tag.groupValues[1].toLong(), chunk.trim(),
+                        tag.groupValues[2].toLong(), space = chunk.last().isWhitespace())
+                }
+                val text = words.joinToString("") { it.text + if (it.space) " " else "" }.trim()
+                if (text.isEmpty() || isCredit(text) || '\uFF1A' in text) null else LyricLine(start, text, words)
+            }.toList()
+            if (lines.size >= 4) return FoundLyrics(lines, true)
+        }
+        return null
     }
 
     private val yrcLine = Regex("""^\[(\d+),(\d+)](.*)$""")

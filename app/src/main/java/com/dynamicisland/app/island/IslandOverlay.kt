@@ -893,6 +893,7 @@ internal fun IslandBody(
 
     val shake = remember { Animatable(0f) }
     val pillId = (primary as? Act.NoticeA)?.n?.takeIf { it.style == NoticeStyle.PILL }?.id
+    val pressStart = remember { longArrayOf(0L) }
     var capsulePressed by remember { mutableStateOf(false) }
     val pressScale by animateFloatAsState(
         if (capsulePressed && !s.reduceEffects && !calibrating) 0.955f else 1f,
@@ -998,47 +999,12 @@ internal fun IslandBody(
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     IslandBus.lastTouch = SystemClock.elapsedRealtime()
                     capsulePressed = true
+                    pressStart[0] = down.uptimeMillis
                     try {
-                    if (!isExpanded || multiExpanded) {
-                        while (true) {
-                            val ev = awaitPointerEvent(PointerEventPass.Initial)
-                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!ch.pressed) break
-                            IslandBus.lastTouch = SystemClock.elapsedRealtime()
-                        }
-                        return@awaitEachGesture
-                    }
-                    val startX = down.position.x
-                    val startY = down.position.y
-                    val rot = 0
-                    var locked = false
-                    var collapsed = false
-                    while (!collapsed) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
+                    while (true) {
+                        val ch = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) break
                         IslandBus.lastTouch = SystemClock.elapsedRealtime()
-                        val dx = change.position.x - startX
-                        val dy = change.position.y - startY
-                        if (!locked) {
-                            val isHorizontal = abs(dx) > slop * 1.4f && abs(dx) > abs(dy) * 1.25f
-                            val isUpward = when (rot) {
-                                -90 -> dx > slop * 1.4f && abs(dx) > abs(dy) * 1.2f
-                                90 -> dx < -slop * 1.4f && abs(dx) > abs(dy) * 1.2f
-                                else -> dy < -slop * 1.4f && abs(dy) > abs(dx) * 1.2f
-                            }
-                            if (isUpward) {
-                                locked = true
-                            } else if (isHorizontal || dy > slop * 1.4f) {
-                                break
-                            }
-                        }
-                        if (locked && collapseSwipe(dx, dy, collapseDist, rot)) {
-                            change.consume()
-                            collapsed = true
-                            haptic()
-                            Controls.collapse()
-                        }
                     }
                     } finally {
                         capsulePressed = false
@@ -1078,6 +1044,8 @@ internal fun IslandBody(
                 var horizontalLocked = false
                 var dragExpanded = false
                 var armed = false
+                var held = false
+                var started = false
                 val dragLimit = 64.dp.toPx()
                 val freeLimit = 170.dp.toPx()
                 val velocity = VelocityTracker()
@@ -1096,9 +1064,9 @@ internal fun IslandBody(
                 }
                 // Inverse of rubberBand * 0.56: lets a new drag catch a capsule that is still springing back.
                 fun unrubber(v: Float): Float {
-                    val limit = if (isExpanded) dragLimit else freeLimit
+                    val limit = freeLimit
                     val d = abs(v).coerceAtMost(limit * 0.9f)
-                    return kotlin.math.sign(v) * (d / (1f - d / limit)) / (if (isExpanded) 0.56f else 0.9f)
+                    return kotlin.math.sign(v) * (d / (1f - d / limit)) / 0.9f
                 }
                 detectDragGestures(
                     onDragStart = {
@@ -1109,13 +1077,15 @@ internal fun IslandBody(
                         horizontalLocked = false
                         dragExpanded = false
                         armed = false
+                        held = false
+                        started = false
                     },
                     onDragEnd = {
                         val v = velocity.calculateVelocity()
                         settle(v.x, v.y)
                         val flung = abs(v.x) > 900.dp.toPx() && abs(dx) > 24.dp.toPx() && v.x * dx > 0f
                         val sideways = horizontalLocked && (abs(dx) > side || flung)
-                        if (dragExpanded) return@detectDragGestures
+                        if (dragExpanded || held) return@detectDragGestures
                         val vertical = !horizontalLocked && abs(dy) > abs(dx) * 1.2f
                         val act = current
                         when {
@@ -1160,7 +1130,7 @@ internal fun IslandBody(
                         settle(0f, 0f)
                         // Apps can take over a swipe from the top edge and cancel it: still honour a downward pull.
                         val act = current
-                        if (!isExpanded && !dragExpanded && !horizontalLocked && settings.swipeExpand &&
+                        if (!held && !isExpanded && !dragExpanded && !horizontalLocked && settings.swipeExpand &&
                             !act.transient && (act !is Act.Idle || settings.idleExpand) &&
                             dy > 0f && dy > abs(dx) * 1.2f) {
                             dragExpanded = true
@@ -1173,6 +1143,7 @@ internal fun IslandBody(
                         dx += amount.x
                         dy += amount.y
                         velocity.addPosition(change.uptimeMillis, Offset(dx, dy))
+                        if (!started) { started = true; held = change.uptimeMillis - pressStart[0] > 250 }
                         if (!horizontalLocked && abs(dx) > 10.dp.toPx() && abs(dx) > abs(dy) * 1.25f) {
                             horizontalLocked = true
                         }
@@ -1181,24 +1152,17 @@ internal fun IslandBody(
                         if (past && !armed) haptic()
                         armed = past
                         val act = current
-                        if (!isExpanded && !horizontalLocked && !dragExpanded && settings.swipeExpand &&
+                        if (!held && !isExpanded && !horizontalLocked && !dragExpanded && settings.swipeExpand &&
                             !act.transient && (act !is Act.Idle || settings.idleExpand) &&
                             dy > expandThreshold && dy > abs(dx) * 1.5f) {
                             dragExpanded = true
                             haptic()
                             Controls.expand(act.expansionTarget)
-                            scope.launch { pull.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = 380f)) }
+                            settle(0f, 0f)
                         }
-                        if (isExpanded) {
-                            dragOffsetX = rubberBand(dx * 0.56f, dragLimit)
-                            dragOffsetY = rubberBand(dy * if (horizontalLocked) 0.12f else 0.56f,
-                                dragLimit * if (horizontalLocked) 0.35f else 1f)
-                        } else if (!dragExpanded) {
+                        if (!dragExpanded) {
                             dragOffsetX = rubberBand(dx * 0.9f, freeLimit)
                             dragOffsetY = rubberBand(dy * 0.9f, freeLimit)
-                        } else {
-                            dragOffsetX = 0f
-                            dragOffsetY = 0f
                         }
                         if (!isExpanded && !dragExpanded && settings.swipeExpand && !horizontalLocked) {
                             scope.launch { pull.snapTo((dy / (threshold * 2.4f)).coerceIn(0f, 1f)) }

@@ -15,6 +15,9 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -94,10 +97,11 @@ internal fun WordLyricLine(
     val rtl = remember(text) { isRtl(text) }
     CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
         FlowRow(horizontalArrangement = Arrangement.Center) {
+            if (karaoke && words.isEmpty()) Text("\u2248 ", color = Color.White.copy(alpha = 0.4f), fontSize = (fontSize * 0.6f).sp)
             rows.forEach { row ->
                 Row(Modifier.padding(end = if (list[row.last()].space) (fontSize * 0.28f).dp else 0.dp)) {
                     row.forEach { i ->
-                        Word(list[i], i == active, i < active, position, accent, fontSize, karaoke, rtl)
+                        Word(list[i], i == active, i < active, accent, fontSize, karaoke)
                     }
                 }
             }
@@ -106,34 +110,24 @@ internal fun WordLyricLine(
 }
 
 @Composable
-private fun Word(
-    token: Token, current: Boolean, sung: Boolean, position: () -> Long,
-    accent: Color, fontSize: Float, karaoke: Boolean, rtl: Boolean,
-) {
-    val scale by animateFloatAsState(if (karaoke && current) 1.1f else 1f,
-        spring(dampingRatio = 0.6f, stiffness = 500f), label = "wordScale")
-    val style = TextStyle(fontSize = fontSize.sp, fontWeight = FontWeight.Bold.island,
-        shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 2f), 10f))
-    val bright = lerp(Color.White, accent, 0.22f)
-    Box(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }) {
-        Text(token.text, style = style,
-            color = if (!karaoke || sung) bright else Color.White.copy(alpha = 0.5f))
-        if (karaoke && current) Text(
-            token.text,
-            style = style.copy(shadow = Shadow(accent, Offset.Zero, 28f)),
-            color = lerp(Color.White, accent, 0.55f),
-            modifier = Modifier.drawWithContent {
-                val part = ((position() - token.from).toFloat() / (token.to - token.from).coerceAtLeast(1L))
-                    .coerceIn(0f, 1f)
-                val glow = 16.dp.toPx()
-                val edge = size.width * part
-                if (part > 0f) clipRect(
-                    left = if (!rtl) -glow else if (part >= 1f) -glow else size.width - edge,
-                    top = -glow,
-                    right = if (rtl) size.width + glow else if (part >= 1f) size.width + glow else edge,
-                    bottom = size.height + glow,
-                ) { this@drawWithContent.drawContent() }
+private fun Word(token: Token, current: Boolean, sung: Boolean, accent: Color, fontSize: Float, karaoke: Boolean) {
+    val glow by animateFloatAsState(if (karaoke && current) 1f else 0f, spring(stiffness = 600f), label = "wordGlow")
+    val halo = lerp(accent, Color.White, 0.25f)
+    Text(
+        token.text,
+        style = TextStyle(fontSize = fontSize.sp, fontWeight = FontWeight.Bold.island,
+            shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 2f), 10f)),
+        color = if (!karaoke || sung || current) Color.White else Color.White.copy(alpha = 0.5f),
+        modifier = Modifier
+            .graphicsLayer { scaleX = 1f + 0.08f * glow; scaleY = 1f + 0.08f * glow }
+            .drawBehind {
+                if (glow > 0.01f) {
+                    val r = size.height * 0.9f
+                    scale((size.width + r) / (2f * r), 1f) {
+                        drawCircle(Brush.radialGradient(listOf(halo.copy(alpha = (0.75f * glow).coerceIn(0f, 1f)),
+                            Color.Transparent), center, r), r, center)
+                    }
+                }
             },
-        )
-    }
+    )
 }
