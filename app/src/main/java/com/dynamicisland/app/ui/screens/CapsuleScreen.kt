@@ -160,8 +160,11 @@ fun LookScreen(onBack: () -> Unit) {
                 GroupSlider(Pos.First, Icons.Rounded.LineWeight, tr("Extra height"), s.activeExtra.toFloat(), 0f..14f, "+${s.activeExtra} dp", color = Tile.Purple) {
                     v -> SettingsRepo.update { copy(activeExtra = v.toInt()) }
                 }
-                GroupSlider(Pos.Last, Icons.Rounded.SwapHoriz, tr("Extra width"), s.activeWidth.toFloat(), 0f..200f, "+${s.activeWidth} dp", color = Tile.Blue) {
+                GroupSlider(Pos.Middle, Icons.Rounded.SwapHoriz, tr("Extra width"), s.activeWidth.toFloat(), 0f..200f, "+${s.activeWidth} dp", color = Tile.Blue) {
                     v -> SettingsRepo.update { copy(activeWidth = (v / 5).toInt() * 5) }
+                }
+                GroupSlider(Pos.Last, Icons.Rounded.TextIncrease, "Side icon size", s.compactIconPercent.toFloat(), 60f..150f, "${s.compactIconPercent}%", color = Tile.Pink) {
+                    v -> SettingsRepo.update { copy(compactIconPercent = (v / 5).toInt() * 5) }
                 }
             }
         } else {

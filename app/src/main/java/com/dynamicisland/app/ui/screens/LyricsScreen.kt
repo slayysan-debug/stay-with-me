@@ -46,8 +46,23 @@ fun LyricsScreen(onBack: () -> Unit) {
                     color = Tile.Pink,
                 ) { value -> SettingsRepo.update { copy(lyricsFadeEnabled = value) } }
                 GroupToggle(Pos.Middle, Icons.Rounded.LibraryMusic, tr("Karaoke highlight"),
-                    tr("Fill the line in time with the song"), s.lyricsKaraoke, color = Tile.Pink,
+                    tr("Highlight each word in time with the song"), s.lyricsKaraoke, color = Tile.Pink,
                 ) { value -> SettingsRepo.update { copy(lyricsKaraoke = value) } }
+                val words = listOf("Glow", "Pop", "Lift", "Pill", "Fill")
+                val lines = listOf("Slide", "Zoom", "Fade", "Drop")
+                val colors = listOf("Album", "White", "Gold", "Pink", "Aqua", "Rainbow")
+                GroupSlider(Pos.Middle, Icons.Rounded.LibraryMusic, "Word animation",
+                    s.lyricsWordStyle.toFloat(), 0f..4f, words[s.lyricsWordStyle.coerceIn(0, 4)], steps = 3, color = Tile.Pink,
+                    onChange = { v -> SettingsRepo.update { copy(lyricsWordStyle = Math.round(v)) } },
+                )
+                GroupSlider(Pos.Middle, Icons.Rounded.LibraryMusic, "Line animation",
+                    s.lyricsLineStyle.toFloat(), 0f..3f, lines[s.lyricsLineStyle.coerceIn(0, 3)], steps = 2, color = Tile.Pink,
+                    onChange = { v -> SettingsRepo.update { copy(lyricsLineStyle = Math.round(v)) } },
+                )
+                GroupSlider(Pos.Middle, Icons.Rounded.LibraryMusic, "Lyrics color",
+                    s.lyricsColorStyle.toFloat(), 0f..5f, colors[s.lyricsColorStyle.coerceIn(0, 5)], steps = 4, color = Tile.Pink,
+                    onChange = { v -> SettingsRepo.update { copy(lyricsColorStyle = Math.round(v)) } },
+                )
                 GroupSlider(Pos.Middle, Icons.Rounded.LibraryMusic, tr("Live lyrics size"),
                     s.lyricsSizePercent.toFloat(), 70f..150f, "${s.lyricsSizePercent}%", color = Tile.Pink,
                     onChange = { v -> SettingsRepo.update { copy(lyricsSizePercent = (v / 5f).toInt() * 5) } },

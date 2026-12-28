@@ -1,5 +1,7 @@
 package com.dynamicisland.app.island
 
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.scaleIn
 import android.content.res.Configuration
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -108,7 +110,7 @@ internal fun FloatingLyricsPreview(
                     }
                 }
                 .animateContentSize(spring(dampingRatio = 0.85f, stiffness = 450f))
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = 28.dp, vertical = 18.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
             if (matched == null) {
@@ -122,9 +124,17 @@ internal fun FloatingLyricsPreview(
                     contentAlignment = Alignment.TopCenter,
                     transitionSpec = {
                         if (!animate) EnterTransition.None togetherWith ExitTransition.None
-                        else (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                            slideInVertically(spring(dampingRatio = 0.85f, stiffness = 420f)) { it / 3 }) togetherWith
-                            (fadeOut(tween(160)) + slideOutVertically(tween(200)) { -it / 3 })
+                        else when (s.lyricsLineStyle) {
+                            1 -> (fadeIn(tween(260)) + scaleIn(spring(dampingRatio = 0.65f, stiffness = 380f), initialScale = 0.6f)) togetherWith
+                                (fadeOut(tween(180)) + scaleOut(tween(220), targetScale = 1.3f))
+                            2 -> fadeIn(tween(350)) togetherWith fadeOut(tween(250))
+                            3 -> (fadeIn(tween(200)) +
+                                slideInVertically(spring(dampingRatio = 0.55f, stiffness = 320f)) { -it }) togetherWith
+                                (fadeOut(tween(180)) + slideOutVertically(tween(220)) { it })
+                            else -> (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                slideInVertically(spring(dampingRatio = 0.85f, stiffness = 420f)) { it / 3 }) togetherWith
+                                (fadeOut(tween(160)) + slideOutVertically(tween(200)) { -it / 3 })
+                        }
                     },
                     label = "floatingLyricLine",
                 ) { index ->
@@ -140,6 +150,9 @@ internal fun FloatingLyricsPreview(
                         accent = accent,
                         fontSize = fontSize,
                         karaoke = s.lyricsKaraoke,
+                        wordStyle = s.lyricsWordStyle,
+                        colorStyle = s.lyricsColorStyle,
+                        motion = !s.reduceEffects,
                     )
                 }
             }

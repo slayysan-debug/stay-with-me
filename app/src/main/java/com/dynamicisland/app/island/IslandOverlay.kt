@@ -896,6 +896,7 @@ internal fun IslandBody(
     val shake = remember { Animatable(0f) }
     val pillId = (primary as? Act.NoticeA)?.n?.takeIf { it.style == NoticeStyle.PILL }?.id
     val pressStart = remember { longArrayOf(0L) }
+    val swipeRing = remember { ArrayList<String>() }
     var capsulePressed by remember { mutableStateOf(false) }
     val pressScale by animateFloatAsState(
         if (capsulePressed && !s.reduceEffects && !calibrating) 0.955f else 1f,
@@ -1118,9 +1119,11 @@ internal fun IslandBody(
                             !isExpanded && sideways && settings.swipeActivities && activities.size > 1 -> {
                                 haptic()
                                 activitySwipeDirection = if (dx < 0f) -1 else 1
-                                val i = activities.indexOfFirst { it.id == act.id }.coerceAtLeast(0)
-                                val next = Math.floorMod(i + if (dx < 0) 1 else -1, activities.size)
-                                IslandBus.focus.value = activities[next].id
+                                val ids = activities.map { it.id }
+                                swipeRing.retainAll(ids.toSet())
+                                swipeRing.addAll(ids.filterNot { it in swipeRing })
+                                val i = swipeRing.indexOf(act.id).coerceAtLeast(0)
+                                IslandBus.focus.value = swipeRing[Math.floorMod(i + if (dx < 0) 1 else -1, swipeRing.size)]
                             }
                             !isExpanded && sideways && act is Act.MediaA && settings.swipeTracks -> {
                                 haptic()
@@ -1294,8 +1297,11 @@ private fun ExpandedActivityStack(
     val previewTilt = LocalGlassTilt.current
     val peekDp = 28.dp
     val peekPx = with(density) { peekDp.toPx() }
-    val order = remember(available.map { it.id }) {
-        mutableStateListOf<String>().apply { addAll(available.map { it.id }) }
+    val ids = available.map { it.id }
+    val order = remember { mutableStateListOf<String>() }
+    remember(ids.toSet()) {
+        order.removeAll { it !in ids }
+        order.addAll(ids.filterNot { it in order })
     }
     // Keep track of each card's measured height & per-card touch glow state
     val itemHeights = remember { mutableStateMapOf<String, Int>() }
@@ -1355,6 +1361,21 @@ private fun ExpandedActivityStack(
                 val depth = order.indexOf(id).coerceAtLeast(0)
                 val isFront = depth == 0
                 val isDragged = draggingId == id
+                var shownFront by remember { mutableStateOf(isFront) }
+                val swap = remember { Animatable(1f) }
+                LaunchedEffect(isFront) {
+                    if (s.reduceEffects) {
+                        shownFront = isFront
+                        swap.snapTo(1f)
+                    } else if (isFront) {
+                        if (!shownFront) { shownFront = true; swap.snapTo(0f) }
+                        swap.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 260f))
+                    } else {
+                        if (shownFront) { swap.animateTo(0f, tween(260)); shownFront = false }
+                        swap.animateTo(1f, tween(220))
+                    }
+                }
+                val leaving = shownFront && !isFront
                 val targetScale = when {
                     s.reduceEffects -> 1f
                     isDragged -> 1.03f
@@ -1367,7 +1388,7 @@ private fun ExpandedActivityStack(
                     else -> 0.56f
                 }
                 // Peeking tabs sit neatly below the front card's top/bottom so the whole deck stays compact!
-                val targetY = if (isFront) 0f else (frontHeightPx - 14f * density.density + (depth - 1) * peekPx).coerceAtLeast(depth * peekPx)
+                val targetY = if (isFront || leaving) 0f else (frontHeightPx - 14f * density.density + (depth - 1) * peekPx).coerceAtLeast(depth * peekPx)
                 val animY by animateFloatAsState(
                     targetY,
                     spring(dampingRatio = 0.74f, stiffness = 360f),
@@ -1398,14 +1419,14 @@ private fun ExpandedActivityStack(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .zIndex(if (isDragged) 20f else (10f - depth))
+                        .zIndex(if (leaving) 30f else if (isDragged) 20f else (10f - depth))
                         .wrapContentHeight(Alignment.Top, unbounded = true)
                         .graphicsLayer {
-                            alpha = animAlpha
+                            alpha = animAlpha * swap.value.coerceIn(0f, 1f)
                             translationX = if (isDragged) dragOffsetX else 0f
                             translationY = if (isDragged) animY + dragOffsetY else animY
-                            scaleX = animScale
-                            scaleY = animScale
+                            scaleX = animScale * (0.75f + 0.25f * swap.value)
+                            scaleY = animScale * (0.75f + 0.25f * swap.value)
                             transformOrigin = TransformOrigin(0.5f, 0f)
                         }
                         .clip(cardShape)
@@ -1501,21 +1522,8 @@ private fun ExpandedActivityStack(
                             }
                         },
                 ) {
-                    AnimatedContent(
-                        targetState = isFront,
-                        transitionSpec = {
-                            if (s.reduceEffects) EnterTransition.None togetherWith ExitTransition.None
-                            else ((fadeIn(tween(260, delayMillis = 60)) +
-                                scaleIn(spring(dampingRatio = 0.78f, stiffness = 320f), initialScale = 0.75f,
-                                    transformOrigin = TransformOrigin(0.5f, 1f))) togetherWith
-                                (fadeOut(tween(220)) + scaleOut(tween(320), targetScale = 0.75f,
-                                    transformOrigin = TransformOrigin(0.5f, 0f))))
-                                .using(SizeTransform(clip = true) { _, _ -> spring(dampingRatio = 0.8f, stiffness = 320f) })
-                        },
-                        label = "deckCard",
-                    ) { front ->
-                    if (front) {
-                        Box(Modifier.onSizeChanged { itemHeights[id] = it.height }) {
+                    if (shownFront) {
+                        Box(Modifier.onSizeChanged { if (isFront) itemHeights[id] = it.height }) {
                             ExpandedContent(item, s, lyrics, battery, width, sideCamera = true)
                         }
                     } else {
@@ -1546,7 +1554,6 @@ private fun ExpandedActivityStack(
                                 modifier = Modifier.padding(bottom = 8.dp),
                             )
                         }
-                    }
                     }
                 }
             }

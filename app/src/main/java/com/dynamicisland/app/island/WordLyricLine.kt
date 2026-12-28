@@ -1,5 +1,11 @@
 package com.dynamicisland.app.island
 
+import kotlinx.coroutines.delay
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Arrangement
@@ -87,6 +93,9 @@ internal fun WordLyricLine(
     accent: Color,
     fontSize: Float,
     karaoke: Boolean,
+    wordStyle: Int,
+    colorStyle: Int,
+    motion: Boolean,
 ) {
     val list = remember(text, words, startMs, endMs) { tokens(text, words, startMs, endMs) }
     val rows = remember(list) { groups(list) }
@@ -101,7 +110,8 @@ internal fun WordLyricLine(
             rows.forEach { row ->
                 Row(Modifier.padding(end = if (list[row.last()].space) (fontSize * 0.28f).dp else 0.dp)) {
                     row.forEach { i ->
-                        Word(list[i], i == active, i < active, accent, fontSize, karaoke)
+                        Word(list[i], i, i == active, i < active, position, wordColor(colorStyle, accent, i),
+                            fontSize, karaoke, wordStyle, motion, rtl)
                     }
                 }
             }
@@ -109,25 +119,76 @@ internal fun WordLyricLine(
     }
 }
 
+private fun wordColor(style: Int, accent: Color, index: Int): Color = when (style) {
+    1 -> Color.White
+    2 -> Color(0xFFFFD54F)
+    3 -> Color(0xFFFF4FA3)
+    4 -> Color(0xFF4DE8FF)
+    5 -> Color.hsv((index * 47f) % 360f, 0.6f, 1f)
+    else -> lerp(accent, Color.White, 0.25f)
+}
+
+/** Styles: 0 Glow, 1 Pop, 2 Lift, 3 Pill, 4 Fill. */
 @Composable
-private fun Word(token: Token, current: Boolean, sung: Boolean, accent: Color, fontSize: Float, karaoke: Boolean) {
-    val glow by animateFloatAsState(if (karaoke && current) 1f else 0f, spring(stiffness = 600f), label = "wordGlow")
-    val halo = lerp(accent, Color.White, 0.25f)
-    Text(
-        token.text,
-        style = TextStyle(fontSize = fontSize.sp, fontWeight = FontWeight.Bold.island,
-            shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 2f), 10f)),
-        color = if (!karaoke || sung || current) Color.White else Color.White.copy(alpha = 0.5f),
-        modifier = Modifier
-            .graphicsLayer { scaleX = 1f + 0.08f * glow; scaleY = 1f + 0.08f * glow }
+private fun Word(
+    token: Token, index: Int, current: Boolean, sung: Boolean, position: () -> Long, tint: Color,
+    fontSize: Float, karaoke: Boolean, style: Int, motion: Boolean, rtl: Boolean,
+) {
+    val on = karaoke && current
+    val active by animateFloatAsState(
+        if (on) 1f else 0f,
+        if (!motion) snap() else spring(dampingRatio = if (style == 1 || style == 2) 0.45f else 0.8f, stiffness = 550f),
+        label = "wordActive",
+    )
+    // Words of a new line arrive one after another.
+    val enter = remember { Animatable(if (motion) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        delay((index * 45L).coerceAtMost(500L))
+        enter.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 420f))
+    }
+    val glow = active.coerceIn(0f, 1f)
+    val shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 2f), 10f)
+    val textStyle = TextStyle(fontSize = fontSize.sp, fontWeight = FontWeight.Bold.island, shadow = shadow)
+    val base = when {
+        !karaoke -> Color.White
+        style == 4 -> if (sung) tint else Color.White.copy(alpha = 0.55f)
+        current -> if (style == 3) Color.Black else lerp(Color.White, tint, 0.7f)
+        sung -> lerp(Color.White, tint, 0.25f)
+        else -> Color.White.copy(alpha = 0.5f)
+    }
+    Box(
+        Modifier
+            .graphicsLayer {
+                alpha = enter.value.coerceIn(0f, 1f)
+                translationY = (1f - enter.value) * 14.dp.toPx() - (if (style == 2) 8.dp.toPx() * active else 0f)
+                val grow = 1f + active * when (style) { 1 -> 0.28f; 3, 4 -> 0.04f; else -> 0.08f }
+                scaleX = grow
+                scaleY = grow
+            }
             .drawBehind {
-                if (glow > 0.01f) {
+                if (glow <= 0.01f) return@drawBehind
+                if (style == 3) {
+                    val x = 5.dp.toPx()
+                    drawRoundRect(tint.copy(alpha = glow), Offset(-x, 0f), Size(size.width + 2 * x, size.height),
+                        CornerRadius(10.dp.toPx()))
+                } else if (style == 0) {
                     val r = size.height * 0.9f
                     scale((size.width + r) / (2f * r), 1f) {
-                        drawCircle(Brush.radialGradient(listOf(halo.copy(alpha = (0.75f * glow).coerceIn(0f, 1f)),
-                            Color.Transparent), center, r), r, center)
+                        drawCircle(Brush.radialGradient(listOf(tint.copy(alpha = 0.75f * glow), Color.Transparent),
+                            center, r), r, center)
                     }
                 }
             },
-    )
+    ) {
+        Text(token.text, color = base,
+            style = if (on && style == 3) textStyle.copy(shadow = null) else textStyle)
+        // Fill: the colour sweeps across the word for exactly as long as it is sung.
+        if (on && style == 4) Text(token.text, color = tint, style = textStyle,
+            modifier = Modifier.drawWithContent {
+                val part = ((position() - token.from).toFloat() / (token.to - token.from).coerceAtLeast(1L))
+                    .coerceIn(0f, 1f)
+                clipRect(left = if (rtl) size.width * (1f - part) else 0f,
+                    right = if (rtl) size.width else size.width * part) { this@drawWithContent.drawContent() }
+            })
+    }
 }

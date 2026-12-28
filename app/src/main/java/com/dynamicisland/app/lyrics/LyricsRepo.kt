@@ -209,22 +209,51 @@ object LyricsRepo {
     }
 
     private fun graftWords(base: List<LyricLine>, timed: List<LyricLine>): List<LyricLine> {
-        val all = timed.flatMap { it.words }
-        return base.map { line ->
-            val key = LyricTiming.normalized(line.text)
-            if (key.isEmpty()) return@map line
-            var best: List<LyricWord>? = null
-            for (i in all.indices) {
-                val gap = abs(all[i].timeMs - line.timeMs)
-                if (gap > 8000 || (best != null && gap >= abs(best[0].timeMs - line.timeMs))) continue
-                var joined = ""
-                var j = i
-                while (j < all.size && joined.length < key.length) joined += LyricTiming.normalized(all[j++].text)
-                if (joined == key) best = all.subList(i, j)
+        val all = timed.flatMap { source ->
+            val out = ArrayList<LyricWord>()
+            for (w in source.words) {
+                val last = out.lastOrNull()
+                if (last != null && !last.space) out[out.lastIndex] = LyricWord(last.timeMs, last.text + w.text,
+                    w.timeMs + w.durationMs - last.timeMs, w.space)
+                else out.add(w)
             }
-            val match = best ?: return@map line
-            val shift = line.timeMs - match[0].timeMs
-            line.copy(words = match.map { it.copy(timeMs = it.timeMs + shift) })
+            out
+        }
+        var shift = 0L
+        return base.mapIndexed { index, line ->
+            val parts = line.text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (parts.isEmpty() || line.words.isNotEmpty()) return@mapIndexed line
+            val end = base.getOrNull(index + 1)?.timeMs ?: (line.timeMs + 8000)
+            val near = all.filter { it.timeMs in (line.timeMs - 4000)..(end + 4000) }
+            val a = parts.map { LyricTiming.normalized(it) }
+            val b = near.map { LyricTiming.normalized(it.text) }
+            val n = Array(a.size + 1) { IntArray(b.size + 1) }
+            for (i in a.indices.reversed()) for (j in b.indices.reversed()) {
+                n[i][j] = if (a[i] == b[j]) n[i + 1][j + 1] + 1 else maxOf(n[i + 1][j], n[i][j + 1])
+            }
+            if (n[0][0] * 2 < parts.size) return@mapIndexed line
+            val hit = arrayOfNulls<LyricWord>(a.size)
+            var i = 0
+            var j = 0
+            while (i < a.size && j < b.size) {
+                if (a[i] == b[j]) hit[i++] = near[j++]
+                else if (n[i + 1][j] >= n[i][j + 1]) i++
+                else j++
+            }
+            hit[0]?.let { shift = line.timeMs - it.timeMs }
+            val starts = LongArray(a.size) { x -> hit[x]?.let { (it.timeMs + shift).coerceAtLeast(line.timeMs) } ?: -1L }
+            if (starts[0] < 0) starts[0] = line.timeMs
+            var k = 1
+            while (k < a.size) {
+                if (starts[k] >= 0) { k++; continue }
+                var m = k
+                while (m < a.size && starts[m] < 0) m++
+                val from = starts[k - 1]
+                val to = if (m < a.size) starts[m] else maxOf(from, minOf(end, from + 600L * (m - k + 1)))
+                for (x in k until m) starts[x] = from + (to - from) * (x - k + 1) / (m - k + 1)
+                k = m
+            }
+            line.copy(words = parts.mapIndexed { x, part -> LyricWord(starts[x], part, hit[x]?.durationMs ?: 0L) })
         }
     }
 

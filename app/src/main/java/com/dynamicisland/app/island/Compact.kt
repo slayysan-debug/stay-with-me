@@ -384,19 +384,26 @@ fun CompactRow(
     val st = SettingsRepo.state.collectAsState().value
     val baseWidth = st.widthDp.dp + st.activeWidth.dp
     val density = LocalDensity.current
+    // Scales icons and artwork on both sides; dividing fontScale keeps the text its normal size.
+    val iconScale = st.compactIconPercent.coerceIn(60, 150) / 100f
+    val iconDensity = Density(density.density * iconScale, density.fontScale / iconScale)
     SubcomposeLayout { constraints ->
         val hPx = h.roundToPx()
         val pad = (h * 0.3f).roundToPx()
         val gapPx = gap.roundToPx()
         val loose = Constraints(maxWidth = side.roundToPx().coerceAtLeast(1), maxHeight = hPx)
-        var l = subcompose("l") { Box(contentAlignment = Alignment.Center, content = left) }.first().measure(loose)
-        var r = subcompose("r") { Box(contentAlignment = Alignment.Center, content = right) }.first().measure(loose)
+        var l = subcompose("l") {
+            CompositionLocalProvider(LocalDensity provides iconDensity) { Box(contentAlignment = Alignment.Center, content = left) }
+        }.first().measure(loose)
+        var r = subcompose("r") {
+            CompositionLocalProvider(LocalDensity provides iconDensity) { Box(contentAlignment = Alignment.Center, content = right) }
+        }.first().measure(loose)
         val base = baseWidth.roundToPx()
         val sideNeed = maxOf(l.width, r.width)
         val sideRoom = (base - gapPx) / 2 - pad
         val k = if (shrink && sideNeed > sideRoom && sideRoom > 0) (sideRoom.toFloat() / sideNeed).coerceIn(0.7f, 1f) else 1f
         if (k < 1f) {
-            val small = Density(density.density * k, density.fontScale)
+            val small = Density(iconDensity.density * k, iconDensity.fontScale)
             l = subcompose("ls") {
                 CompositionLocalProvider(LocalDensity provides small) { Box(contentAlignment = Alignment.Center, content = left) }
             }.first().measure(loose)
