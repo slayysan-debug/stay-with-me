@@ -789,7 +789,7 @@ internal fun IslandBody(
         expanded && primary is Act.LiveA -> 42.dp
         expanded -> 44.dp
         primary is Act.NoticeA && primary.n.style == NoticeStyle.MESSAGE && s.messageStyle == MessageStyle.PILL -> 40.dp
-        primary is Act.NoticeA && primary.n.style == NoticeStyle.MESSAGE -> 32.dp
+        primary is Act.NoticeA && (primary.n.style == NoticeStyle.MESSAGE) -> 32.dp
         primary is Act.NoticeA && primary.n.style == NoticeStyle.WIDE && primary.n.title.isNotBlank() -> noticeHeight(s) / 2
         primary is Act.NoticeA && (primary.n.style == NoticeStyle.PAY_DONE ||
             primary.n.style == NoticeStyle.LIVE || primary.n.style == NoticeStyle.ALARM || primary.n.style == NoticeStyle.SENT) -> noticeHeight(s) / 2
@@ -800,7 +800,6 @@ internal fun IslandBody(
     }
     val realDetail by IslandBus.messageDetail.collectAsState()
     val detail = realDetail && !preview
-    val multiExpanded = expanded && !calibrating && activities.count { !it.transient } > 1
     val large = s.usesCardSurface(expanded, (primary as? Act.NoticeA)?.n?.style, detail)
     val radius = if (large) s.expandedCornerRadius else s.cornerRadius
     val cornerTarget = if (radius >= 0) radius.dp else cornerDefault
@@ -811,7 +810,7 @@ internal fun IslandBody(
     val frames = updateTransition(scene, label = "island")
     val gradientMedia = (primary as? Act.MediaA)?.m?.takeIf { expanded && s.playerGradient && !calibrating }
     val expandedMedia = (primary as? Act.MediaA)?.m?.takeIf { expanded && !calibrating }
-    val playerLightActive = expandedMedia != null && s.playerTouchGlow
+    val playerLightActive = expanded && !calibrating && s.playerTouchGlow
     val playerTouch = remember(playerLightActive) { mutableStateOf(PlayerLightTouch()) }
     val cardRotation = if (frames.currentState.expanded || frames.targetState.expanded) rotation else 0
     val waveArtwork = (primary as? Act.MediaA)?.m?.art?.takeIf {
@@ -819,8 +818,8 @@ internal fun IslandBody(
     }
     val playerBackdrop = wavesArtworkBackdrop(waveArtwork, animate = !s.reduceEffects, rotation = cardRotation)
         .then(playerGradient(gradientMedia, s.usesBackdropBlur, animated = !s.reduceEffects, rotation = cardRotation))
-    val playerHighlight = if (expandedMedia != null && s.playerTouchGlow)
-        Modifier.playerTouchHighlight(expandedMedia, playerTouch, s.reduceEffects) else Modifier
+    val playerHighlight = if (playerLightActive)
+        Modifier.cardTouchHighlight(accent ?: Color(0xFFC6C3F7), playerTouch, s.reduceEffects) else Modifier
 
     val playingMedia = (primary as? Act.MediaA)?.m?.takeIf { it.playing }
     val lastArt = remember { arrayOf(Color.White) }
@@ -872,6 +871,7 @@ internal fun IslandBody(
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     val settleJob = remember { arrayOfNulls<Job>(1) }
     var activitySwipeDirection by remember { mutableIntStateOf(0) }
+    var swipeTarget by remember { mutableStateOf<String?>(null) }
     // Reset only after the transition settles. A timer here used to swap in the blur/fade modifier mid-swipe.
     LaunchedEffect(frames.currentState, frames.targetState, activitySwipeDirection) {
         if (activitySwipeDirection != 0 && frames.currentState == frames.targetState) {
@@ -927,7 +927,7 @@ internal fun IslandBody(
             val geometry = BackdropGeometry(c.boundsInWindow(),
                 with(backdropDensity) { corner.value.coerceAtLeast(0.dp).toPx() }*scale,
                 with(backdropDensity) { (if (s.notch) s.notchTopRadius.coerceAtLeast(0).dp else corner.value.coerceAtLeast(0.dp)).toPx() }*scale,
-                !calibrating && !multiExpanded && scale.isFinite(), large)
+                !calibrating && scale.isFinite(), large)
             if (reportedBackdrop[0] != geometry) {
                 reportedBackdrop[0] = geometry
                 onBackdropShape(geometry)
@@ -943,12 +943,12 @@ internal fun IslandBody(
             .onGloballyPositioned { onBounds(it.boundsInWindow()) }
             .graphicsLayer {
                 val bump = if (preview) 1f else PayFx.pop.floatValue
-                val applyOuterDrag = !multiExpanded
+                val applyOuterDrag = true
                 val stretchX = if (s.reduceEffects) 0f else (abs(dragOffsetX) / 64.dp.toPx()).coerceAtMost(1f)
                 val stretchY = if (s.reduceEffects) 0f else (dragOffsetY / 64.dp.toPx()).coerceIn(-1f, 1f)
-                scaleX = if (s.notch || multiExpanded) 1f else
+                scaleX = if (s.notch) 1f else
                     jellyX.value * (1f + 0.03f * pull.value + 0.045f * stretchX - 0.02f * stretchY) * bump * pressScale
-                scaleY = if (s.notch || multiExpanded) 1f else
+                scaleY = if (s.notch) 1f else
                     jellyY.value * (1f + 0.08f * pull.value - 0.035f * stretchX + 0.05f * stretchY) * bump * pressScale
                 translationX = if (applyOuterDrag) shake.value.dp.toPx() + dragOffsetX else 0f
                 translationY = if (applyOuterDrag) dragOffsetY else 0f
@@ -959,7 +959,7 @@ internal fun IslandBody(
                 reportBackdrop()
                 drawContent()
             } else Modifier)
-            .then(if (s.fxGlow && !s.reduceEffects && !calibrating && !multiExpanded) Modifier.drawBehind {
+            .then(if (s.fxGlow && !s.reduceEffects && !calibrating) Modifier.drawBehind {
                 val opacity = glowAlpha.value
                 if (opacity <= 0f) return@drawBehind
                 val radiusPx = corner.value.coerceAtLeast(0.dp).toPx()
@@ -973,15 +973,14 @@ internal fun IslandBody(
                 }
             } else Modifier)
             .then(
-                if (multiExpanded) Modifier
-                else if (calibrating) Modifier.clip(shape).background(CalibrationRed).border(2.dp, Color.White, shape)
+                if (calibrating) Modifier.clip(shape).background(CalibrationRed).border(2.dp, Color.White, shape)
                 else Modifier.islandSurface(s, large, shape, accent,
                     tilt = { previewTilt ?: tilt.value }, sheen = { sheen.value },
                     artworkBackdrop = playerBackdrop, touchHighlight = playerHighlight, rotation = cardRotation),
             )
             .then(if (playerLightActive) Modifier.trackPlayerLight(playerTouch) else Modifier)
             .then(if (preview) Modifier else Modifier
-            .pointerInput(rotation, multiExpanded) { if (multiExpanded) return@pointerInput
+            .pointerInput(rotation) {
                 val slop = viewConfiguration.touchSlop
                 val collapseDist = 30.dp.toPx()
                 awaitEachGesture {
@@ -1102,14 +1101,16 @@ internal fun IslandBody(
                                 haptic()
                                 Controls.hideIncomingCall()
                             }
-                            !isExpanded && sideways && settings.swipeActivities && activities.size > 1 -> {
+                            sideways && (isExpanded || settings.swipeActivities) && activities.size > 1 -> {
                                 haptic()
                                 activitySwipeDirection = if (dx < 0f) -1 else 1
-                                val ids = activities.map { it.id }
+                                val ids = activities.filterNot { isExpanded && it.transient }.map { it.id }
                                 swipeRing.retainAll(ids.toSet())
                                 swipeRing.addAll(ids.filterNot { it in swipeRing })
                                 val i = swipeRing.indexOf(act.id).coerceAtLeast(0)
-                                IslandBus.focus.value = swipeRing[Math.floorMod(i + if (dx < 0) 1 else -1, swipeRing.size)]
+                                val next = swipeRing[Math.floorMod(i + if (dx < 0) 1 else -1, swipeRing.size)]
+                                swipeTarget = next
+                                IslandBus.focus.value = next
                             }
                             !isExpanded && sideways && act is Act.MediaA && settings.swipeTracks -> {
                                 haptic()
@@ -1169,8 +1170,15 @@ internal fun IslandBody(
             transitionSpec = {
                 val resizing = initialState.expanded != targetState.expanded
                 val change = when {
+                    initialState.expanded && targetState.expanded && activitySwipeDirection != 0 &&
+                        initialState.activityId != targetState.activityId && targetState.activityId == swipeTarget -> {
+                        val dir = -activitySwipeDirection
+                        slideInHorizontally(spring(0.86f, 340f)) { it * dir } togetherWith
+                            slideOutHorizontally(spring(0.86f, 340f)) { -it * dir }
+                    }
                     !initialState.expanded && !targetState.expanded && activitySwipeDirection != 0 &&
-                        initialState.activityId != targetState.activityId -> compactSwipeChange(s, activitySwipeDirection)
+                        initialState.activityId != targetState.activityId &&
+                        targetState.activityId == swipeTarget -> compactSwipeChange(s, activitySwipeDirection)
                     s.expandStyle == ExpandStyle.INSTANT -> EnterTransition.None togetherWith ExitTransition.None
                     s.expandStyle == ExpandStyle.CIRCLE_EXPAND && resizing -> {
                         val origin = TransformOrigin(0.5f, 0.5f)
@@ -1205,7 +1213,8 @@ internal fun IslandBody(
                     }
                     initialState.expanded && targetState.expanded -> switchExpandedActivity(s)
                     !initialState.expanded && !targetState.expanded && activitySwipeDirection != 0 &&
-                        initialState != targetState -> compactSwipeChange(s, activitySwipeDirection)
+                        initialState != targetState &&
+                        targetState.activityId == swipeTarget -> compactSwipeChange(s, activitySwipeDirection)
                     s.notch -> fadeIn(tween(150)) togetherWith fadeOut(tween(100))
                     s.liquidExpand -> EnterTransition.None togetherWith ExitTransition.None
                     else -> classicChange(s)
@@ -1258,96 +1267,11 @@ internal fun IslandBody(
     }
 }
 
-/** Expanded view: one card at a time. Swipe sideways to switch, swipe up to close. */
 @Composable
 private fun ExpandedActivityStack(
     primary: Act, activities: List<Act>, s: IslandSettings, lyrics: Lyrics?, battery: BatteryInfo,
     width: Dp, sideCamera: Boolean, rotation: Int = 0,
-) {
-    val cards = activities.filterNot { it.transient }
-    if (cards.size <= 1) {
-        ExpandedContent(primary, s, lyrics, battery, width, sideCamera)
-        return
-    }
-    var selected by remember(primary.id) { mutableStateOf(primary.id) }
-    var direction by remember { mutableIntStateOf(1) }
-    val index = cards.indexOfFirst { it.id == selected }.coerceAtLeast(0)
-    val now = rememberUpdatedState(cards to index)
-    val haptic = rememberHaptic()
-    val drag = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    val shape = RoundedCornerShape(if (s.expandedCornerRadius >= 0) s.expandedCornerRadius.dp else 30.dp)
-    val tilt = IslandBus.glassTilt.collectAsState()
-    val previewTilt = LocalGlassTilt.current
-
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        AnimatedContent(
-            targetState = cards[index],
-            contentKey = { it.id },
-            contentAlignment = Alignment.TopCenter,
-            transitionSpec = {
-                if (s.reduceEffects) fadeIn(tween(120)) togetherWith fadeOut(tween(90))
-                else (slideInHorizontally(spring(0.85f, 380f)) { it * direction / 3 } + fadeIn(tween(180)))
-                    .togetherWith(slideOutHorizontally(spring(0.85f, 380f)) { -it * direction / 3 } + fadeOut(tween(100)))
-                    .using(SizeTransform(clip = false) { _, _ -> spring(0.85f, 380f) })
-            },
-            modifier = Modifier
-                .graphicsLayer { translationX = drag.value }
-                .pointerInput(Unit) {
-                    var total = 0f
-                    fun settle() { scope.launch { drag.animateTo(0f, spring(0.8f, 420f)) } }
-                    detectHorizontalDragGestures(
-                        onDragStart = { total = 0f },
-                        onDragCancel = { settle() },
-                        onDragEnd = {
-                            val (list, i) = now.value
-                            if (kotlin.math.abs(total) > 48.dp.toPx()) {
-                                direction = if (total < 0) 1 else -1
-                                selected = list[(i + direction + list.size) % list.size].id
-                                haptic()
-                            }
-                            settle()
-                        },
-                    ) { change, dx ->
-                        change.consume()
-                        total += dx
-                        scope.launch { drag.snapTo(total * 0.35f) }
-                    }
-                }
-                .pointerInput(Unit) {
-                    var up = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { up = 0f },
-                        onDragEnd = { if (up < -40.dp.toPx()) { haptic(); Controls.collapse() } },
-                    ) { change, dy -> change.consume(); up += dy }
-                },
-            label = "expandedCards",
-        ) { item ->
-            val gradient = (item as? Act.MediaA)?.m?.takeIf { s.playerGradient }
-            val backdrop = if (gradient != null) {
-                playerGradient(gradient, s.usesBackdropBlur, animated = !s.reduceEffects, rotation = rotation)
-            } else Modifier
-            Box(
-                Modifier.clip(shape).islandSurface(
-                    s = s, card = true, shape = shape, accent = item.surfaceAccent(),
-                    tilt = { previewTilt ?: tilt.value }, sheen = { -1f },
-                    artworkBackdrop = backdrop, rotation = rotation,
-                ),
-            ) { ExpandedContent(item, s, lyrics, battery, width, sideCamera) }
-        }
-        // Page dots
-        Row(
-            Modifier.padding(top = 8.dp).background(Color.Black.copy(alpha = 0.7f), CircleShape)
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            cards.indices.forEach { i ->
-                val w by animateDpAsState(if (i == index) 16.dp else 6.dp, label = "dot")
-                Box(Modifier.size(w, 6.dp).background(Color.White.copy(alpha = if (i == index) 1f else 0.35f), CircleShape))
-            }
-        }
-    }
-}
+) = ExpandedContent(primary, s, lyrics, battery, width, sideCamera)
 
 private fun softContentChange(s: IslandSettings, resizing: Boolean, opening: Boolean): ContentTransform {
     val duration = softExpansionDurationMs(s, resizing)

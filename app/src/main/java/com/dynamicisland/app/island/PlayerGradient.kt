@@ -1,5 +1,6 @@
 package com.dynamicisland.app.island
 
+import androidx.compose.animation.core.Animatable
 import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
@@ -257,6 +258,12 @@ internal fun Modifier.cardTouchHighlight(
         }
     }
     val frame = rememberFxClock(fading)
+    val pressed by remember(touch) { derivedStateOf { touch.value.pressed } }
+    val ramp = remember(touch) { Animatable(0f) }
+    LaunchedEffect(ramp, pressed) {
+        if (pressed) ramp.snapTo(0f)
+        ramp.animateTo(1f, tween(220))
+    }
     return drawWithCache {
         val radius = maxOf(1f, size.width * 0.56f, size.height * 0.76f)
         val brush = Brush.radialGradient(
@@ -273,7 +280,7 @@ internal fun Modifier.cardTouchHighlight(
             val strength = playerTouchStrength(point, now, fadeMs)
             if (strength > 0f) {
                 translate(size.width * point.position.x, size.height * point.position.y) {
-                    drawCircle(brush, center = Offset.Zero, radius = radius, alpha = strength)
+                    drawCircle(brush, center = Offset.Zero, radius = radius, alpha = strength * ramp.value)
                 }
             }
         }
