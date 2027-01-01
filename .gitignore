@@ -1,0 +1,16 @@
+.gradle/
+build/
+/app/build/
+local.properties
+# Signing keys stay out of the repository
+*.jks
+*.p12
+*.keystore
+.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+
+.kotlin/
