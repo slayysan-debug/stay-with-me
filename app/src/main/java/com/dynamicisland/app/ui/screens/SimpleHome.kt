@@ -1,5 +1,9 @@
 package com.dynamicisland.app.ui.screens
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -27,7 +31,17 @@ fun SimpleHome(open: (Screen) -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).systemBarsPadding().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Island", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onBackground)
+        Card(
+            Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.Black, contentColor = Color.White),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(s.widthDp.coerceIn(60f, 220f).dp, s.heightDp.coerceIn(20f, 60f).dp)
+                    .background(Color(0xFF17171B), CircleShape))
+                Spacer(Modifier.height(16.dp))
+                Text(if (s.enabled) "Island is on" else "Island is off", style = MaterialTheme.typography.titleLarge)
+            }
+        }
         Section("Setup") {
             Toggle("Island on", s.enabled) { set { copy(enabled = it) } }
             Link("Accessibility permission") { Perms.openAccessibility(context) }
@@ -61,9 +75,9 @@ fun SimpleHome(open: (Screen) -> Unit) {
 
 @Composable
 private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
         Column(Modifier.padding(16.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             content()
         }
     }
@@ -79,7 +93,8 @@ private fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
 
 @Composable
 private fun Link(label: String, onClick: () -> Unit) {
-    TextButton(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(label, Modifier.weight(1f)) }
+    TextButton(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(label, Modifier.weight(1f))
+        Text("›", style = MaterialTheme.typography.titleLarge) }
 }
 
 @Composable

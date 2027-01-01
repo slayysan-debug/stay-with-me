@@ -261,8 +261,11 @@ internal fun Modifier.cardTouchHighlight(
     val pressed by remember(touch) { derivedStateOf { touch.value.pressed } }
     val ramp = remember(touch) { Animatable(0f) }
     LaunchedEffect(ramp, pressed) {
-        if (pressed) ramp.snapTo(0f)
-        ramp.animateTo(1f, tween(220))
+        if (pressed || ramp.value > 0f) ramp.animateTo(1f, tween(220))
+        if (!pressed) {
+            delay(fadeMs.toLong())
+            ramp.snapTo(0f) // reset only once the light is gone
+        }
     }
     return drawWithCache {
         val radius = maxOf(1f, size.width * 0.56f, size.height * 0.76f)

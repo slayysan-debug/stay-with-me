@@ -1,4 +1,8 @@
 package com.dynamicisland.app.island
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -562,8 +566,7 @@ fun IslandOverlay(
         }
         AnimatedVisibility(
             visible = showLyricsPreview && media != null,
-            enter = if (s.reduceEffects) fadeIn(tween(120)) else fadeIn(tween(260, easing = FastOutSlowInEasing)) +
-                slideInVertically(tween(280, easing = FastOutSlowInEasing)) { -it / 3 } +
+            enter = if (s.reduceEffects) fadeIn(tween(120)) else slideInVertically(tween(280, easing = FastOutSlowInEasing)) { -it / 3 } +
                 scaleIn(tween(280, easing = FastOutSlowInEasing), initialScale = 0.88f, transformOrigin = top),
             exit = if (s.reduceEffects) fadeOut(tween(100)) else fadeOut(tween(200)) +
                 scaleOut(tween(200), targetScale = 0.88f, transformOrigin = top),
@@ -1271,7 +1274,24 @@ internal fun IslandBody(
 private fun ExpandedActivityStack(
     primary: Act, activities: List<Act>, s: IslandSettings, lyrics: Lyrics?, battery: BatteryInfo,
     width: Dp, sideCamera: Boolean, rotation: Int = 0,
-) = ExpandedContent(primary, s, lyrics, battery, width, sideCamera)
+) {
+    val accent = primary.surfaceAccent()
+    if (accent == null || s.reduceEffects) {
+        ExpandedContent(primary, s, lyrics, battery, width, sideCamera)
+        return
+    }
+    // Only runs while expanded; the value is read at draw time, so nothing recomposes.
+    val breath = rememberInfiniteTransition(label = "aura").animateFloat(
+        0.08f, 0.24f, infiniteRepeatable(tween(1800), RepeatMode.Reverse), label = "breath",
+    )
+    Box(Modifier.drawWithCache {
+        val brush = Brush.radialGradient(
+            listOf(accent, Color.Transparent), center = Offset(size.width * 0.15f, 0f),
+            radius = (size.width * 0.8f).coerceAtLeast(1f),
+        )
+        onDrawBehind { drawRect(brush, alpha = breath.value) }
+    }) { ExpandedContent(primary, s, lyrics, battery, width, sideCamera) }
+}
 
 private fun softContentChange(s: IslandSettings, resizing: Boolean, opening: Boolean): ContentTransform {
     val duration = softExpansionDurationMs(s, resizing)
