@@ -243,7 +243,6 @@ data class IslandSettings(
     val clockAutoTap: Boolean = true,
     val timerFromAssistant: Boolean = true,
     val wakeForAlerts: Boolean = true,
-    val easterEggs: Boolean = true,
 
     val evCharging: Boolean = true,
     val evLowBattery: Boolean = true,

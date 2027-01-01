@@ -157,10 +157,6 @@ fun CardsScreen(onBack: () -> Unit, onInstruction: () -> Unit) {
             }
         }
 
-        SectionHeader(strings.getString(R.string.cards_surprises))
-        GroupToggle(Pos.Single, Icons.Rounded.AutoAwesome, strings.getString(R.string.cards_easter_eggs),
-            strings.getString(R.string.cards_easter_eggs_hint),
-            s.easterEggs, color = Tile.Red) { set { copy(easterEggs = it) } }
     }
     if (pickMediaApps) AppPicker(
         strings.getString(R.string.cards_media_apps), s.mediaAllowedApps,

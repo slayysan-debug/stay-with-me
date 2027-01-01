@@ -489,7 +489,6 @@ private fun NoticeCompact(n: Notice, s: IslandSettings, wideWidth: Dp, belowStat
         n.style == NoticeStyle.PAY_DONE -> PayDone(n, s, wideWidth)
         n.style == NoticeStyle.LIVE && n.live != null -> LiveBanner(n, n.live, s, wideWidth)
         n.style == NoticeStyle.ALARM && n.alarm != null -> AlarmBanner(n, n.alarm, s, wideWidth)
-        n.style == NoticeStyle.EGG -> EggBanner(n, s)
         n.style == NoticeStyle.SENT -> SentBanner(n, s, wideWidth)
         n.style == NoticeStyle.PILL || n.title.isBlank() && n.state == null -> PillNotice(n, s)
         else -> WideNotice(n, s, wideWidth)

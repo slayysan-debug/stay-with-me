@@ -43,7 +43,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import com.dynamicisland.app.core.Lang
 import com.dynamicisland.app.core.tr
 import com.dynamicisland.app.core.trf
 import com.dynamicisland.app.data.AccentMode
@@ -61,7 +60,6 @@ import com.dynamicisland.app.data.LandscapeMode
 import com.dynamicisland.app.data.LockScreenMode
 import com.dynamicisland.app.data.MessageIconMode
 import com.dynamicisland.app.data.MessageStyle
-import com.dynamicisland.app.data.AppLanguage
 import com.dynamicisland.app.data.NewFeature
 import com.dynamicisland.app.data.SettingsRepo
 import com.dynamicisland.app.ui.ChoiceDialog
@@ -92,7 +90,6 @@ import com.dynamicisland.app.data.QuickAction
 fun FeaturesScreen(open: (Screen) -> Unit) {
     val s by SettingsRepo.state.collectAsState()
     var confirmReset by remember { mutableStateOf(false) }
-    var languageDialog by remember { mutableStateOf(false) }
 
     Page(tr("Features"), action = { SettingsSearchAction(open) }) {
         SectionHeader(tr("What the island shows"))
@@ -128,19 +125,10 @@ fun FeaturesScreen(open: (Screen) -> Unit) {
 
         SectionHeader(tr("General"))
         Group {
-            GroupItem(Pos.First, Icons.Rounded.Language, languageTitle(), s.language.title,
-                color = Tile.Blue, newFeatures = setOf(NewFeature.TURKISH), onClick = { languageDialog = true }) { Arrow() }
-            GroupItem(Pos.Last, Icons.Rounded.Restore, tr("Reset all settings"),
+            GroupItem(Pos.Single, Icons.Rounded.Restore, tr("Reset all settings"),
                 tr("Back to how it was after installing"),
                 onClick = { confirmReset = true }, color = Tile.Gray)
         }
-    }
-
-    if (languageDialog) {
-        ChoiceDialog(languageTitle(), AppLanguage.entries, s.language, { it.title },
-            { v -> SettingsRepo.update { copy(language = v) } },
-            optionFeature = { language -> NewFeature.TURKISH.takeIf { language == AppLanguage.TR } },
-        ) { languageDialog = false }
     }
 
     if (confirmReset) {
@@ -318,15 +306,6 @@ private fun idleHideLabel(seconds: Int): String = if (seconds <= 0) tr("No timed
 else trf("After {0} s; tap at the camera to restore", seconds)
 
 /** Keep the language setting discoverable regardless of the currently selected translation. */
-private fun languageTitle(): String = when (Lang.code) {
-    "en" -> "Language"
-    "id" -> "Bahasa · Language"
-    "pt" -> "Idioma · Language"
-    "kk" -> "Language"
-    "uk" -> "Language"
-    else -> "Language"
-}
-
 private fun hourLabel(h: Int) = "%d:00".format(h)
 
 private fun collapseLabel(sec: Int) = if (sec <= 0) tr("Only by tapping outside or swiping up")

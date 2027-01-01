@@ -72,7 +72,6 @@ object IslandBus {
     val locked = MutableStateFlow(false)
     val keyguard = MutableStateFlow(false)
     val calibrating = MutableStateFlow(false)
-    val egg = MutableStateFlow(false)
     @Volatile
     var lastTouch = 0L
 

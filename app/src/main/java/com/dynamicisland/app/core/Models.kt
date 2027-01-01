@@ -203,7 +203,6 @@ enum class NoticeStyle {
     PAY_DONE,
     LIVE,
     ALARM,
-    EGG,
     SENT,
 }
 

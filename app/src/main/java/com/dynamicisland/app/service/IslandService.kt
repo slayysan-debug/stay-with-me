@@ -51,7 +51,6 @@ import com.dynamicisland.app.data.LandscapeMode
 import com.dynamicisland.app.data.LockScreenMode
 import com.dynamicisland.app.data.SettingsRepo
 import com.dynamicisland.app.data.shouldUpdateDeadlines
-import com.dynamicisland.app.island.Egg
 import com.dynamicisland.app.island.ISLAND_PAD_DP
 import com.dynamicisland.app.island.IslandOverlay
 import com.dynamicisland.app.island.IslandTheme
@@ -328,7 +327,6 @@ class IslandService : AccessibilityService() {
             }
         }
 
-        Egg.watch(this, scope)
     }
 
     private fun createWindows() {
@@ -875,7 +873,6 @@ class IslandService : AccessibilityService() {
         display?.removeCallbacks(touchUpdate)
         handler.removeCallbacks(touchUpdate)
         runCatching { displays?.unregisterDisplayListener(displayListener) }
-        IslandBus.egg.value = false
         setTiltEnabled(false)
         IslandBus.serviceRunning.value = false
         IslandBus.displayState.value = Display.STATE_UNKNOWN

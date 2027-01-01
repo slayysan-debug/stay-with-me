@@ -29,21 +29,19 @@ internal fun PlayerIndicator(
     modifier: Modifier,
     accent: Color = media.accent,
 ) {
-    val egg by IslandBus.egg.collectAsState()
     val label = when {
         media.loading -> tr("Buffering")
         media.playing -> tr("Playing")
         else -> tr("Paused")
     }
     val tint = remember(accent) { equalizerTint(accent) }
-    val followTrack = !LocalIslandPreview.current && !egg && s.liveEqualizer && media.playing && !media.loading && media.hasPlaybackPosition
+    val followTrack = !LocalIslandPreview.current && s.liveEqualizer && media.playing && !media.loading && media.hasPlaybackPosition
     val beats = if (followTrack && s.trackRhythmEqualizer) {
         TrackRhythm.beats.collectAsState().value?.takeIf { it.trackKey == media.key }
     } else null
     val timing = remember(beats) { beats?.let { EqualizerTiming(it.positionsMs) } }
     Box(modifier.semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         when {
-            egg && media.playing -> Equalizer(Color.White, true, s.liveEqualizer, Modifier.fillMaxSize(), media = media)
             media.loading -> ProgressRing(null, tint, Modifier.size(14.dp), stroke = 1.7.dp, animate = !s.reduceEffects)
             media.playing -> Equalizer(accent, true, s.liveEqualizer, Modifier.fillMaxSize(), media = media, timing = timing)
             else -> Icon(Ios.pause, null, tint = tint, modifier = Modifier.size(13.dp))

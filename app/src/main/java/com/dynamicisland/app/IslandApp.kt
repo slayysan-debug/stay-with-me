@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import com.dynamicisland.app.core.IslandBus
-import com.dynamicisland.app.core.Lang
 import com.dynamicisland.app.data.SettingsRepo
 import com.dynamicisland.app.ui.SetTimerActivity
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -17,7 +16,6 @@ class IslandApp : Application() {
         SettingsRepo.init(this)
         com.dynamicisland.app.data.ExtrasRepo.init(this)
         com.dynamicisland.app.service.StepRepo.start(this, IslandBus.scope)
-        Lang.init(this)
         IslandBus.scope.launch {
             SettingsRepo.state.map { it.timerFromAssistant }.distinctUntilChanged().collect { on ->
                 runCatching {

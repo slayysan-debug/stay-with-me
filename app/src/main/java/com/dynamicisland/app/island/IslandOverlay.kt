@@ -1,4 +1,6 @@
 package com.dynamicisland.app.island
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.key
 import androidx.compose.ui.unit.IntOffset
@@ -241,7 +243,6 @@ fun IslandOverlay(
     val pinned by IslandBus.pinnedActivity.collectAsState()
     val calibrating by IslandBus.calibrating.collectAsState()
     val nextAlarm by IslandBus.nextAlarm.collectAsState()
-    val egg by IslandBus.egg.collectAsState()
     val payReady by IslandBus.payReady.collectAsState()
     val inbox by IslandBus.inbox.collectAsState()
     val hotspot by com.dynamicisland.app.service.HotspotMonitor.state.collectAsState()
@@ -485,7 +486,6 @@ fun IslandOverlay(
         }
     }
     val onBubble = remember(onBubbleBounds) { { r: Rect -> onBubbleBounds(if (hiddenNow.value) Rect.Zero else r) } }
-    val eggOn = egg && !calibrating
 
     val primaryNow = rememberUpdatedState(primary)
     val showExpandedNow = rememberUpdatedState(showExpanded)
@@ -548,7 +548,6 @@ fun IslandOverlay(
         // Tap or swipe from the strip above the collapsed capsule to expand it.
         // The parent recognizer ignores gestures that begin on the capsule or its controls.
         if (!calibrating) PayEffects(primary, { body.value }, s)
-        if (eggOn) EggGlow { body.value }
         val top = TransformOrigin(0.5f, 0f)
         AnimatedVisibility(
             !hidden,
@@ -587,9 +586,8 @@ fun IslandOverlay(
             idleTimedOut = false
             idleWakeRevision++
         }
-        if (eggOn) EggDriver({ body.value }, s)
         com.dynamicisland.app.face.FaceUnlockLayer(s, allowed = !calibrating && !shadeOpen &&
-            !showExpanded && !eggOn)
+            !showExpanded)
     }
 }
 
@@ -914,8 +912,6 @@ internal fun IslandBody(
     val current by rememberUpdatedState(primary)
     val isExpanded by rememberUpdatedState(expanded)
     val settings by rememberUpdatedState(s)
-    val realEgg by IslandBus.egg.collectAsState()
-    val egg = realEgg && !preview
     // Native material follows the drawn contour, including spring/drag transforms.
     // Touch bounds retain their existing behavior.
     val reportedBackdrop = remember { arrayOfNulls<BackdropGeometry>(1) }
@@ -931,14 +927,14 @@ internal fun IslandBody(
             val geometry = BackdropGeometry(c.boundsInWindow(),
                 with(backdropDensity) { corner.value.coerceAtLeast(0.dp).toPx() }*scale,
                 with(backdropDensity) { (if (s.notch) s.notchTopRadius.coerceAtLeast(0).dp else corner.value.coerceAtLeast(0.dp)).toPx() }*scale,
-                !calibrating && !egg && !multiExpanded && scale.isFinite(), large)
+                !calibrating && !multiExpanded && scale.isFinite(), large)
             if (reportedBackdrop[0] != geometry) {
                 reportedBackdrop[0] = geometry
                 onBackdropShape(geometry)
             }
         }
     }
-    DisposableEffect(onBackdropSampler, s.usesBackdropBlur, s.notch, s.notchTopRadius, large, calibrating, egg, preview, backdropDensity) {
+    DisposableEffect(onBackdropSampler, s.usesBackdropBlur, s.notch, s.notchTopRadius, large, calibrating, preview, backdropDensity) {
         onBackdropSampler?.invoke { reportBackdrop() }
         onDispose { onBackdropSampler?.invoke(null) }
     }
@@ -946,7 +942,7 @@ internal fun IslandBody(
         Modifier
             .onGloballyPositioned { onBounds(it.boundsInWindow()) }
             .graphicsLayer {
-                val bump = if (preview) 1f else Egg.bump() * PayFx.pop.floatValue
+                val bump = if (preview) 1f else PayFx.pop.floatValue
                 val applyOuterDrag = !multiExpanded
                 val stretchX = if (s.reduceEffects) 0f else (abs(dragOffsetX) / 64.dp.toPx()).coerceAtMost(1f)
                 val stretchY = if (s.reduceEffects) 0f else (dragOffsetY / 64.dp.toPx()).coerceIn(-1f, 1f)
@@ -982,16 +978,6 @@ internal fun IslandBody(
                 else Modifier.islandSurface(s, large, shape, accent,
                     tilt = { previewTilt ?: tilt.value }, sheen = { sheen.value },
                     artworkBackdrop = playerBackdrop, touchHighlight = playerHighlight, rotation = cardRotation),
-            )
-            .then(
-                if (egg && !calibrating && !multiExpanded) {
-                    Modifier.drawWithContent {
-                        drawContent()
-                        eggRim(corner.value.coerceAtLeast(0.dp).toPx(), s.notch)
-                    }
-                } else {
-                    Modifier
-                },
             )
             .then(if (playerLightActive) Modifier.trackPlayerLight(playerTouch) else Modifier)
             .then(if (preview) Modifier else Modifier
@@ -1272,290 +1258,92 @@ internal fun IslandBody(
     }
 }
 
+/** Expanded view: one card at a time. Swipe sideways to switch, swipe up to close. */
 @Composable
 private fun ExpandedActivityStack(
-    primary: Act,
-    activities: List<Act>,
-    s: IslandSettings,
-    lyrics: Lyrics?,
-    battery: BatteryInfo,
-    width: Dp,
-    sideCamera: Boolean,
-    rotation: Int = 0,
+    primary: Act, activities: List<Act>, s: IslandSettings, lyrics: Lyrics?, battery: BatteryInfo,
+    width: Dp, sideCamera: Boolean, rotation: Int = 0,
 ) {
-    val available = remember(activities, primary.id) {
-        val visible = activities.filterNot { it.transient }
-        listOfNotNull(visible.firstOrNull { it.id == primary.id }) + visible.filterNot { it.id == primary.id }
-    }
-    if (available.size <= 1) {
+    val cards = activities.filterNot { it.transient }
+    if (cards.size <= 1) {
         ExpandedContent(primary, s, lyrics, battery, width, sideCamera)
         return
     }
+    var selected by remember(primary.id) { mutableStateOf(primary.id) }
+    var direction by remember { mutableIntStateOf(1) }
+    val index = cards.indexOfFirst { it.id == selected }.coerceAtLeast(0)
+    val now = rememberUpdatedState(cards to index)
     val haptic = rememberHaptic()
-    val density = LocalDensity.current
+    val drag = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val shape = RoundedCornerShape(if (s.expandedCornerRadius >= 0) s.expandedCornerRadius.dp else 30.dp)
     val tilt = IslandBus.glassTilt.collectAsState()
     val previewTilt = LocalGlassTilt.current
-    val peekDp = 28.dp
-    val peekPx = with(density) { peekDp.toPx() }
-    val ids = available.map { it.id }
-    val order = remember { mutableStateListOf<String>() }
-    remember(ids.toSet()) {
-        order.removeAll { it !in ids }
-        order.addAll(ids.filterNot { it in order })
-    }
-    // Keep track of each card's measured height & per-card touch glow state
-    val itemHeights = remember { mutableStateMapOf<String, Int>() }
-    val touchStates = remember { mutableStateMapOf<String, MutableState<PlayerLightTouch>>() }
-    var draggingId by remember { mutableStateOf<String?>(null) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    var dragOffsetX by remember { mutableFloatStateOf(0f) }
-    val scope = rememberCoroutineScope()
-    val cardRadius = if (s.expandedCornerRadius >= 0) s.expandedCornerRadius.dp else 30.dp
-    val cardShape = remember(cardRadius) { RoundedCornerShape(cardRadius) }
-    val glassFrost = remember {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.16f),
-            0.35f to Color(0xFF1A1C24).copy(alpha = 0.78f),
-            1f to Color(0xFF0E1016).copy(alpha = 0.92f),
-        )
-    }
-    val glassRim = remember {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.28f),
-            0.4f to Color.White.copy(alpha = 0.10f),
-            1f to Color.White.copy(alpha = 0.05f),
-        )
-    }
 
-    // Active (front) card sits cleanly on top; extra cards peek smoothly like browser tabs below it
-    val frontId = order.firstOrNull() ?: available.first().id
-    val frontHeightPx = itemHeights[frontId] ?: with(density) { 210.dp.roundToPx() }
-    val peekCount = (order.size - 1).coerceAtMost(3)
-    val deckHeightDp = with(density) { (frontHeightPx + peekCount * peekPx).toDp() }
-    val byId = remember(available) { available.associateBy { it.id } }
-
-    val deckScope = rememberCoroutineScope()
-    val releaseJob = remember { arrayOfNulls<Job>(1) }
-    fun releaseCard(id: String) {
-        releaseJob[0]?.cancel()
-        releaseJob[0] = deckScope.launch {
-            val back = spring<Float>(dampingRatio = 0.66f, stiffness = 420f, visibilityThreshold = 0.3f)
-            val x = launch { animate(dragOffsetX, 0f, animationSpec = back) { v, _ -> dragOffsetX = v } }
-            launch { animate(dragOffsetY, 0f, animationSpec = back) { v, _ -> dragOffsetY = v } }.join()
-            x.join()
-            if (draggingId == id) draggingId = null
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .width(width)
-            .height(animateDpAsState(deckHeightDp.coerceAtLeast(180.dp), spring(dampingRatio = 0.85f, stiffness = 380f), label = "deckHeight").value)
-            .padding(top = 2.dp),
-    ) {
-        // Render back-to-front so index 0 (active front card) sits on top visually
-        val drawOrder = order.toList().reversed()
-        drawOrder.forEach { id ->
-            val item = byId[id]
-            if (item != null) key(id) {
-                val depth = order.indexOf(id).coerceAtLeast(0)
-                val isFront = depth == 0
-                val isDragged = draggingId == id
-                var shownFront by remember { mutableStateOf(isFront) }
-                val swap = remember { Animatable(1f) }
-                LaunchedEffect(isFront) {
-                    if (s.reduceEffects) {
-                        shownFront = isFront
-                        swap.snapTo(1f)
-                    } else if (isFront) {
-                        if (!shownFront) { shownFront = true; swap.snapTo(0f) }
-                        swap.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 260f))
-                    } else {
-                        if (shownFront) { swap.animateTo(0f, tween(260)); shownFront = false }
-                        swap.animateTo(1f, tween(220))
-                    }
-                }
-                val leaving = shownFront && !isFront
-                val targetScale = when {
-                    s.reduceEffects -> 1f
-                    isDragged -> 1.03f
-                    else -> (1f - depth * 0.045f).coerceAtLeast(0.86f)
-                }
-                val targetAlpha = when {
-                    depth == 0 -> 1f
-                    depth == 1 -> 0.88f
-                    depth == 2 -> 0.72f
-                    else -> 0.56f
-                }
-                // Peeking tabs sit neatly below the front card's top/bottom so the whole deck stays compact!
-                val targetY = if (isFront || leaving) 0f else (frontHeightPx - 14f * density.density + (depth - 1) * peekPx).coerceAtLeast(depth * peekPx)
-                val animY by animateFloatAsState(
-                    targetY,
-                    spring(dampingRatio = 0.74f, stiffness = 360f),
-                    label = "tabY-$id",
-                )
-                val animScale by animateFloatAsState(
-                    targetScale,
-                    spring(dampingRatio = 0.68f, stiffness = 400f),
-                    label = "tabScale-$id",
-                )
-                val animAlpha by animateFloatAsState(
-                    targetAlpha,
-                    tween(180),
-                    label = "tabAlpha-$id",
-                )
-                val cardTouch = touchStates.getOrPut(id) { mutableStateOf(PlayerLightTouch()) }
-                val cardAccent = item.surfaceAccent()
-                val cardGradient = (item as? Act.MediaA)?.m?.takeIf { s.playerGradient }
-                val cardBackdrop = if (cardGradient != null) {
-                    playerGradient(cardGradient, s.usesBackdropBlur, animated = !s.reduceEffects, rotation = rotation)
-                } else {
-                    Modifier.background(glassFrost, cardShape)
-                }
-                val cardHighlight = if (!s.reduceEffects) {
-                    Modifier.cardTouchHighlight(cardAccent ?: Color(0xFFC6C3F7), cardTouch, s.reduceEffects)
-                } else Modifier
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .zIndex(if (leaving) 30f else if (isDragged) 20f else (10f - depth))
-                        .wrapContentHeight(Alignment.Top, unbounded = true)
-                        .graphicsLayer {
-                            alpha = animAlpha * swap.value.coerceIn(0f, 1f)
-                            translationX = if (isDragged) dragOffsetX else 0f
-                            translationY = if (isDragged) animY + dragOffsetY else animY
-                            scaleX = animScale * (0.75f + 0.25f * swap.value)
-                            scaleY = animScale * (0.75f + 0.25f * swap.value)
-                            transformOrigin = TransformOrigin(0.5f, 0f)
-                        }
-                        .clip(cardShape)
-                        .islandSurface(
-                            s = s,
-                            card = true,
-                            shape = cardShape,
-                            accent = cardAccent,
-                            tilt = { previewTilt ?: tilt.value },
-                            sheen = { -1f },
-                            artworkBackdrop = cardBackdrop,
-                            touchHighlight = cardHighlight,
-                            rotation = rotation,
-                        )
-                        .border(
-                            width = if (isFront) 1.dp else 0.75.dp,
-                            brush = glassRim,
-                            shape = cardShape,
-                        )
-                        .trackPlayerLight(cardTouch)
-                        .pointerInput(id, isFront) {
-                            val slop = viewConfiguration.touchSlop
-                            val flickDist = 56.dp.toPx()
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                val startPos = down.position
-                                var locked = false
-                                var dx = 0f
-                                var dy = 0f
-                                var startTime = down.uptimeMillis
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) {
-                                        if (!locked && !isFront) {
-                                            // Tap any peeking tab to bring it smoothly to the front!
-                                            val cur = order.indexOf(id)
-                                            if (cur > 0) {
-                                                order.removeAt(cur)
-                                                order.add(0, id)
-                                                haptic()
-                                            }
-                                        } else if (locked) {
-                                            val elapsed = (change.uptimeMillis - startTime).coerceAtLeast(1L)
-                                            val quickUp = dy < -flickDist && abs(dy) > abs(dx) * 1.25f && elapsed < 380L
-                                            val pulledDown = dy > flickDist && abs(dy) > abs(dx) * 1.25f
-                                            releaseCard(id)
-                                            when {
-                                                isFront && quickUp -> {
-                                                    haptic()
-                                                    Controls.collapse()
-                                                }
-                                                isFront && pulledDown && order.size > 1 -> {
-                                                    // Cycle front card to the back of the tab deck
-                                                    val first = order.removeAt(0)
-                                                    order.add(first)
-                                                    haptic()
-                                                }
-                                                !isFront && quickUp -> {
-                                                    val cur = order.indexOf(id)
-                                                    if (cur > 0) {
-                                                        order.removeAt(cur)
-                                                        order.add(0, id)
-                                                        haptic()
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        break
-                                    }
-                                    if (change.isConsumed) {
-                                        if (locked) releaseCard(id)
-                                        break
-                                    }
-                                    dx = change.position.x - startPos.x
-                                    dy = change.position.y - startPos.y
-                                    if (!locked) {
-                                        if (abs(dx) > slop * 1.25f && abs(dx) > abs(dy) * 1.2f) break
-                                        if (abs(dy) > slop * 1.2f && abs(dy) > abs(dx) * 1.05f) {
-                                            locked = true
-                                            releaseJob[0]?.cancel()
-                                            draggingId = id
-                                            startTime = change.uptimeMillis
-                                            haptic()
-                                        }
-                                    }
-                                    if (locked) {
-                                        change.consume()
-                                        dragOffsetX = rubberBand(dx * 0.25f, 20.dp.toPx())
-                                        dragOffsetY = rubberBand(dy * 0.72f, (if (rotation == 0) 96.dp else 10.dp).toPx())
-                                    }
-                                }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        AnimatedContent(
+            targetState = cards[index],
+            contentKey = { it.id },
+            contentAlignment = Alignment.TopCenter,
+            transitionSpec = {
+                if (s.reduceEffects) fadeIn(tween(120)) togetherWith fadeOut(tween(90))
+                else (slideInHorizontally(spring(0.85f, 380f)) { it * direction / 3 } + fadeIn(tween(180)))
+                    .togetherWith(slideOutHorizontally(spring(0.85f, 380f)) { -it * direction / 3 } + fadeOut(tween(100)))
+                    .using(SizeTransform(clip = false) { _, _ -> spring(0.85f, 380f) })
+            },
+            modifier = Modifier
+                .graphicsLayer { translationX = drag.value }
+                .pointerInput(Unit) {
+                    var total = 0f
+                    fun settle() { scope.launch { drag.animateTo(0f, spring(0.8f, 420f)) } }
+                    detectHorizontalDragGestures(
+                        onDragStart = { total = 0f },
+                        onDragCancel = { settle() },
+                        onDragEnd = {
+                            val (list, i) = now.value
+                            if (kotlin.math.abs(total) > 48.dp.toPx()) {
+                                direction = if (total < 0) 1 else -1
+                                selected = list[(i + direction + list.size) % list.size].id
+                                haptic()
                             }
+                            settle()
                         },
-                ) {
-                    if (shownFront) {
-                        Box(Modifier.onSizeChanged { if (isFront) itemHeights[id] = it.height }) {
-                            ExpandedContent(item, s, lyrics, battery, width, sideCamera = true)
-                        }
-                    } else {
-                        // Compact tab-peek label so background cards stay sleek & instantly recognizable
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(42.dp)
-                                .padding(horizontal = 18.dp),
-                            contentAlignment = Alignment.BottomStart,
-                        ) {
-                            Text(
-                                text = when (item) {
-                                    is Act.MediaA -> item.m.title.ifBlank { tr("Music") }
-                                    is Act.TorchA -> tr("Flashlight")
-                                    is Act.ChargingA -> tr("Charging")
-                                    is Act.TimerA -> tr("Timer")
-                                    is Act.StopwatchA -> tr("Stopwatch")
-                                    is Act.AlarmA -> tr("Alarm")
-                                    is Act.CallA -> item.c.name.ifBlank { tr("Call") }
-                                    is Act.HotspotA -> tr("Hotspot")
-                                    else -> item.surfaceAccent().let { tr("Activity") }
-                                },
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold.island,
-                                maxLines = 1,
-                                modifier = Modifier.padding(bottom = 8.dp),
-                            )
-                        }
+                    ) { change, dx ->
+                        change.consume()
+                        total += dx
+                        scope.launch { drag.snapTo(total * 0.35f) }
                     }
                 }
+                .pointerInput(Unit) {
+                    var up = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { up = 0f },
+                        onDragEnd = { if (up < -40.dp.toPx()) { haptic(); Controls.collapse() } },
+                    ) { change, dy -> change.consume(); up += dy }
+                },
+            label = "expandedCards",
+        ) { item ->
+            val gradient = (item as? Act.MediaA)?.m?.takeIf { s.playerGradient }
+            val backdrop = if (gradient != null) {
+                playerGradient(gradient, s.usesBackdropBlur, animated = !s.reduceEffects, rotation = rotation)
+            } else Modifier
+            Box(
+                Modifier.clip(shape).islandSurface(
+                    s = s, card = true, shape = shape, accent = item.surfaceAccent(),
+                    tilt = { previewTilt ?: tilt.value }, sheen = { -1f },
+                    artworkBackdrop = backdrop, rotation = rotation,
+                ),
+            ) { ExpandedContent(item, s, lyrics, battery, width, sideCamera) }
+        }
+        // Page dots
+        Row(
+            Modifier.padding(top = 8.dp).background(Color.Black.copy(alpha = 0.7f), CircleShape)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            cards.indices.forEach { i ->
+                val w by animateDpAsState(if (i == index) 16.dp else 6.dp, label = "dot")
+                Box(Modifier.size(w, 6.dp).background(Color.White.copy(alpha = if (i == index) 1f else 0.35f), CircleShape))
             }
         }
     }
