@@ -214,7 +214,7 @@ private fun AppRoot(launcherSettingsRequest: Int) {
                 CompositionLocalProvider(LocalBottomBarHeight provides bottomBarHeight) {
                     when (k) {
                         Screen.SEARCH.name -> SearchScreen(searchQuery, { searchQuery = it }, back, open)
-                        "tab0" -> HomeScreen(open)
+                        "tab0" -> com.dynamicisland.app.ui.screens.SimpleHome(open)
                         "tab1" -> FeaturesScreen(open)
                         "tab2" -> CapsuleScreen(open)
                         Screen.EXTRAS.name -> com.dynamicisland.app.ui.screens.ExtrasScreen(back)

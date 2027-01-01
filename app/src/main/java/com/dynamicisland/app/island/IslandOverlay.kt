@@ -811,7 +811,7 @@ internal fun IslandBody(
     val gradientMedia = (primary as? Act.MediaA)?.m?.takeIf { expanded && s.playerGradient && !calibrating }
     val expandedMedia = (primary as? Act.MediaA)?.m?.takeIf { expanded && !calibrating }
     val playerLightActive = expanded && !calibrating && s.playerTouchGlow
-    val playerTouch = remember(playerLightActive) { mutableStateOf(PlayerLightTouch()) }
+    val playerTouch = remember { mutableStateOf(PlayerLightTouch()) }
     val cardRotation = if (frames.currentState.expanded || frames.targetState.expanded) rotation else 0
     val waveArtwork = (primary as? Act.MediaA)?.m?.art?.takeIf {
         expanded && !calibrating && s.playerStyle == PlayerStyle.WAVES
@@ -978,7 +978,7 @@ internal fun IslandBody(
                     tilt = { previewTilt ?: tilt.value }, sheen = { sheen.value },
                     artworkBackdrop = playerBackdrop, touchHighlight = playerHighlight, rotation = cardRotation),
             )
-            .then(if (playerLightActive) Modifier.trackPlayerLight(playerTouch) else Modifier)
+            .trackPlayerLight(playerTouch)
             .then(if (preview) Modifier else Modifier
             .pointerInput(rotation) {
                 val slop = viewConfiguration.touchSlop
